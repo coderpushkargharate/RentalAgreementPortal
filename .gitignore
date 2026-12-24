@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+# secrets — never commit
+.env
+.env.local
+.env.*.local
+# uploaded customer documents (local storage driver)
+storage/*
+!storage/.gitkeep
+.mongodb-binaries/
+.mongodb-data/

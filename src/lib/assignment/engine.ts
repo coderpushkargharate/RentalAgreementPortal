@@ -57,7 +57,7 @@ export function withinWorkingHours(wh: { start?: string; end?: string; days?: nu
 export async function findCandidates(
   enq: Pick<EnquiryDoc, 'property'>,
   settings: SystemSettings,
-  opts: { exclude?: Types.ObjectId[]; limit?: number; includeUnavailable?: boolean; radiusKm?: number } = {},
+  opts: { exclude?: Types.ObjectId[]; limit?: number; includeUnavailable?: boolean; radiusKm?: number; only?: Types.ObjectId } = {},
 ): Promise<Candidate[]> {
   const loc = fromPoint(enq.property.location);
   if (!loc) return [];
@@ -68,6 +68,7 @@ export async function findCandidates(
   const query: Record<string, unknown> = { verificationStatus: 'approved', deletedAt: null };
   if (!opts.includeUnavailable) query.availability = 'available';
   if (opts.exclude?.length) query._id = { $nin: opts.exclude };
+  if (opts.only) query._id = opts.only;
   if (a.requireAreaMatch) query.$or = [{ pinCodes: pin }, { serviceAreas: { $in: areaKeys } }];
 
   const rows = await AgentProfile.aggregate<{
@@ -134,10 +135,24 @@ export async function findCandidates(
 
 type Lean = EnquiryDoc;
 
+// How far from the property a customer may choose an agent.
+const CHOICE_RADIUS_KM = 50;
+const SWITCHED = 'Customer chose another agent';
+
+// A customer's explicit choice is not limited by area or working-hour rules, and
+// listing agents must not cost a Google Routes call.
+const choiceSettings = (s: SystemSettings): SystemSettings => ({ ...s, assignment: { ...s.assignment, requireAreaMatch: false, respectWorkingHours: false, useDrivingDistance: false } });
+
+/** Approved agents around a property for the customer to choose from, available ones first. */
+export async function choosableAgents(property: Pick<EnquiryDoc['property'], 'location' | 'pinCode' | 'area' | 'city'>): Promise<Candidate[]> {
+  const list = await findCandidates({ property } as Pick<EnquiryDoc, 'property'>, choiceSettings(await getSettings()), { includeUnavailable: true, radiusKm: CHOICE_RADIUS_KM });
+  return list.sort((a, b) => Number(b.availability === 'available') - Number(a.availability === 'available')).slice(0, 20);
+}
+
 function offerSummary(enq: Lean) {
   const type = PROPERTY_TYPE_LABELS[enq.property.type as PropertyType] || enq.property.type;
   const slot = VISIT_SLOT_LABELS[enq.preferredVisit.slot as keyof typeof VISIT_SLOT_LABELS] || enq.preferredVisit.slot;
-  const date = new Date(enq.preferredVisit.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const date = new Date(enq.preferredVisit.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
   return `${type} in ${enq.property.area ? `${enq.property.area}, ` : ''}${enq.property.city} ${enq.property.pinCode}. Visit ${date}, ${slot}.`;
 }
 
@@ -151,6 +166,7 @@ async function toManualQueue(enq: Lean, reason: string): Promise<Lean | null> {
         'assignment.note': reason,
         'assignment.lastRunAt': new Date(),
         'assignment.roundExpiresAt': null,
+        'assignment.preferredAgentId': null,
         'assignment.offers.$[p].response': 'expired',
       },
       $inc: { 'assignment.rev': 1 },
@@ -192,11 +208,15 @@ export async function runAssignmentRound(enquiryId: Types.ObjectId | string, opt
   }
   if (enq.status === 'manual_queue' && !opts.force) return enq;
 
-  if (!a.autoAssign) return toManualQueue(enq, 'Auto-assignment is turned off');
-  if (round >= a.maxRounds) return toManualQueue(enq, `No agent accepted after ${round} round${round === 1 ? '' : 's'}`);
+  // The customer's own choice is asked first and alone; afterwards the normal rounds apply.
+  const preferredId = enq.assignment?.preferredAgentId;
+  const preferred = preferredId ? await findCandidates(enq, choiceSettings(settings), { only: preferredId, radiusKm: CHOICE_RADIUS_KM, limit: 1 }) : [];
 
-  const exclude = [...offers.map((o) => o.agentId as Types.ObjectId), ...((enq.assignment?.excludedAgentIds as Types.ObjectId[]) || [])];
-  const candidates = await findCandidates(enq, settings, { exclude, limit: a.maxAgentsPerRound });
+  if (!preferred.length && !a.autoAssign) return toManualQueue(enq, 'Auto-assignment is turned off');
+  if (!preferred.length && round >= a.maxRounds) return toManualQueue(enq, `No agent accepted after ${round} round${round === 1 ? '' : 's'}`);
+
+  const exclude = [...offers.filter((o) => o.reason !== SWITCHED).map((o) => o.agentId as Types.ObjectId), ...((enq.assignment?.excludedAgentIds as Types.ObjectId[]) || [])];
+  const candidates = preferred.length ? preferred : await findCandidates(enq, settings, { exclude, limit: a.maxAgentsPerRound });
   if (!candidates.length) {
     return toManualQueue(enq, round === 0 ? `No available approved agent within ${a.radiusKm} km` : 'No more eligible agents to offer');
   }
@@ -225,7 +245,9 @@ export async function runAssignmentRound(enquiryId: Types.ObjectId | string, opt
         'assignment.offers': merged,
         'assignment.mode': 'auto',
         'assignment.lastRunAt': now,
-        'assignment.note': `Round ${nextRound}: offered to ${candidates.length} agent(s)`,
+        'assignment.note': preferred.length ? `Round ${nextRound}: offered to the customer's choice` : `Round ${nextRound}: offered to ${candidates.length} agent(s)`,
+        'assignment.preferredAgentId': null,
+        'assignment.requestedAgentId': preferred.length ? preferred[0].agentId : null,
       },
       $inc: { 'assignment.rev': 1 },
     },
@@ -245,12 +267,41 @@ export async function runAssignmentRound(enquiryId: Types.ObjectId | string, opt
   await notify({
     event: 'agent_offer',
     enquiryId: enq._id,
-    title: `New enquiry near you · ${enq.enquiryId}`,
+    title: preferred.length ? `A customer chose you · ${enq.enquiryId}` : `New enquiry near you · ${enq.enquiryId}`,
     body: `${offerSummary(enq)} Accept within ${a.acceptTimeoutMinutes} min.`,
     path: `/agent/enquiries/${enq._id}`,
     recipients: candidates.map((c) => ({ userId: c.userId, mobile: c.mobile, email: c.email, channels: ALL_EXTERNAL })),
   });
   return updated;
+}
+
+/** The customer picks (or changes) the agent of a booking that nobody has accepted yet. */
+export async function chooseAgent(enq: Lean, agentProfileId: string, customerUserId: string): Promise<Lean> {
+  if (!OPEN_STATUSES.includes(enq.status as EnquiryStatus)) throw conflict('An agent is already assigned, or this booking is closed.');
+  const agentId = new Types.ObjectId(agentProfileId);
+  const offers = enq.assignment?.offers || [];
+  const mine = offers.filter((o) => String(o.agentId) === agentProfileId);
+  if (mine.some((o) => o.response === 'pending') && String(enq.assignment?.requestedAgentId) === agentProfileId) throw conflict('Your request is already with this agent.');
+  if (mine.some((o) => o.response === 'rejected') || (enq.assignment?.excludedAgentIds || []).some((x) => String(x) === agentProfileId)) throw conflict('This agent cannot take this booking. Please choose another one.');
+  const [agent] = await findCandidates(enq, choiceSettings(await getSettings()), { only: agentId, radiusKm: CHOICE_RADIUS_KM, limit: 1 });
+  if (!agent) throw conflict('This agent is not available right now. Please choose another one.');
+
+  const now = new Date();
+  const updated = await Enquiry.findOneAndUpdate(
+    { _id: enq._id, status: { $in: OPEN_STATUSES }, 'assignment.rev': enq.assignment?.rev ?? 0 },
+    {
+      $set: {
+        'assignment.preferredAgentId': agentId,
+        'assignment.roundExpiresAt': now,
+        'assignment.offers': offers.map((o) => (o.response === 'pending' ? { ...o, response: 'withdrawn' as const, respondedAt: now, reason: SWITCHED } : o)),
+      },
+      $inc: { 'assignment.rev': 1 },
+    },
+    { new: true },
+  ).lean<Lean>();
+  if (!updated) throw conflict('This booking was just updated. Please refresh and try again.');
+  await logActivity({ enquiryId: enq._id, actorId: customerUserId, actorRole: 'customer', action: 'agent_requested', note: agent.name });
+  return (await runAssignmentRound(enq._id, { force: true })) || updated;
 }
 
 /** Agent accepts an offer. Exactly one agent can win, enforced by MongoDB. */
@@ -382,13 +433,12 @@ export async function lazySweep() {
   await sweepAssignments(10).catch((e) => console.error('[assignment] lazy sweep failed', e));
 }
 
-/** Admin assigns (or reassigns) an agent directly. */
+/** Admin assigns (or reassigns) any approved agent directly, whatever their distance or availability. */
 export async function manualAssign(enquiryId: string, agentProfileId: string, admin: { id: string; name: string }, note?: string): Promise<Lean> {
   const agentId = new Types.ObjectId(agentProfileId);
   const profile = await AgentProfile.findOne({ _id: agentId, deletedAt: null }).lean();
   if (!profile) throw notFound('Agent not found.');
   if (profile.verificationStatus !== 'approved') throw new ApiError(409, 'not_approved', 'Only approved agents can be assigned.');
-  if (profile.availability !== 'available') throw new ApiError(409, 'unavailable', 'This agent is not available. Ask them to set Available, or pick another agent.');
   const agentUser = await User.findOne({ _id: profile.userId, status: 'active', deletedAt: null }).lean();
   if (!agentUser) throw new ApiError(409, 'inactive', 'This agent account is disabled.');
 
@@ -415,10 +465,13 @@ export async function manualAssign(enquiryId: string, agentProfileId: string, ad
         'timeline.acceptedAt': now,
         'assignment.offers': offers,
         'assignment.mode': 'manual',
+        'assignment.preferredAgentId': null,
+        'assignment.requestedAgentId': null,
         'assignment.roundExpiresAt': null,
         'assignment.note': note || 'Assigned manually by admin',
         tracking: { active: false, stoppedAt: previousAgentId ? now : undefined },
       },
+      $unset: { 'timeline.onTheWayAt': 1 },
       ...(previousAgentId ? { $addToSet: { 'assignment.excludedAgentIds': previousAgentId } } : {}),
       $inc: { 'assignment.rev': 1 },
     },
@@ -482,6 +535,7 @@ export async function releaseByAgent(enquiryId: string, agentProfileId: string, 
         tracking: { active: false, stoppedAt: now },
         eta: {},
       },
+      $unset: { 'timeline.acceptedAt': 1, 'timeline.onTheWayAt': 1 },
       $addToSet: { 'assignment.excludedAgentIds': agentId },
       $inc: { 'assignment.rev': 1 },
     },

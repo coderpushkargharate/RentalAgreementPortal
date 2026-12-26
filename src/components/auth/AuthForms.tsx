@@ -35,7 +35,8 @@ export function LoginForm({ portal, onSuccess }: { portal: 'customer' | 'agent' 
         router.refresh();
       }
     } catch (e) {
-      setErr((e as Error).message);
+      const wrong = (e as ApiClientError).code === 'invalid_credentials' && !onSuccess;
+      setErr((e as Error).message + (wrong ? ' Also check that the right tab is selected above: Customer, Agent or Admin.' : ''));
     } finally {
       setBusy(false);
     }

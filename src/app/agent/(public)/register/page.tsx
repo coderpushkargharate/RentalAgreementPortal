@@ -53,7 +53,7 @@ export default function AgentRegister() {
         <div className="mb-6 flex justify-center">
           <Logo />
         </div>
-        <h1 className="text-center text-3xl font-bold">Become a RentSetu agent</h1>
+        <h1 className="text-center text-3xl font-bold">Become a Legalwing agent</h1>
         <p className="mx-auto mt-2 max-w-lg text-center text-slate-500">Get rent agreement jobs near you. Your account is reviewed by our team before you start receiving enquiries.</p>
         <form onSubmit={submit} className="mt-8 space-y-5" noValidate>
           {err && <Notice tone="red">{err}</Notice>}

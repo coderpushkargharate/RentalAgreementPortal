@@ -10,7 +10,7 @@ import { loadForActor, transition } from '../enquiry/service';
 import { logActivity } from '../enquiry/activity';
 import { putFile, getFile } from './storage';
 import { validateUpload, UploadError, type AllowedExt } from './validate';
-import type { DocumentKind, EnquiryStatus } from '../constants';
+import { BACK_OFFICE_KINDS, BACK_OFFICE_MAX_MB, BACK_OFFICE_STATUSES, isBackOfficeKind, type DocumentKind, type EnquiryStatus } from '../constants';
 
 // Who may upload which kind of document on an enquiry.
 const CUSTOMER_KINDS: DocumentKind[] = ['owner_id_proof', 'tenant_id_proof', 'property_proof', 'photo', 'other'];
@@ -25,11 +25,18 @@ export async function uploadEnquiryDocument(enquiryId: string, actor: Actor, fil
   if (['cancelled'].includes(enq.status)) throw conflict('This enquiry is cancelled.');
   if (relation === 'customer' && enq.status === 'completed') throw conflict('This enquiry is already completed.');
 
+  const backOffice = isBackOfficeKind(kind);
+  if (backOffice) {
+    if (relation !== 'admin') throw forbidden('Only the back office can upload this document type.');
+    if (!BACK_OFFICE_STATUSES.includes(enq.status as EnquiryStatus)) throw conflict('The agreement must be signed before the challan and registered agreement are uploaded.');
+    if (enq.delivery?.sentAt) throw conflict('These documents have already been sent to the agent.');
+  }
+
   const settings = await getSettings();
-  const allow: AllowedExt[] | undefined = kind === 'signed_agreement' ? ['pdf', 'jpg', 'png', 'webp'] : undefined;
+  const allow: AllowedExt[] | undefined = backOffice ? ['pdf', 'jpg', 'png'] : undefined;
   let v;
   try {
-    v = await validateUpload(file, { maxMb: settings.uploads.maxSizeMb, allow });
+    v = await validateUpload(file, { maxMb: backOffice ? BACK_OFFICE_MAX_MB[kind] : settings.uploads.maxSizeMb, allow });
   } catch (e) {
     if (e instanceof UploadError) throw badRequest(e.message);
     throw e;
@@ -51,7 +58,9 @@ export async function uploadEnquiryDocument(enquiryId: string, actor: Actor, fil
     uploadedByRole: actor.role,
     note,
   });
-  await logActivity({ enquiryId: enq._id, actorId: actor.id, actorRole: actor.role, action: 'document_uploaded', note: `${kind.replace(/_/g, ' ')}: ${v.name}` });
+  await logActivity({ enquiryId: enq._id, actorId: actor.id, actorRole: actor.role, action: 'document_uploaded', note: `${kind.replace(/_/g, ' ')}: ${v.name}`, internal: backOffice });
+  // A new challan / registered copy replaces the earlier one.
+  if (backOffice) await DocumentFile.updateMany({ enquiryId: enq._id, kind, _id: { $ne: doc._id }, deletedAt: null }, { $set: { deletedAt: new Date(), note: 'Superseded by a newer upload' } });
 
   // Agreement stage follows the documents that actually exist.
   if (kind === 'signed_agreement') {
@@ -68,6 +77,12 @@ export async function uploadEnquiryDocument(enquiryId: string, actor: Actor, fil
     await Agreement.updateOne({ enquiryId: enq._id }, { $set: { registrationDocId: doc._id } });
   }
   return { id: String(doc._id), kind, name: v.name, mimeType: v.mimeType, sizeBytes: v.buf.length };
+}
+
+/** Both back-office documents exist (required before sending to the agent). */
+export async function backOfficeDocsReady(enquiryId: Types.ObjectId): Promise<boolean> {
+  const kinds = await DocumentFile.distinct('kind', { enquiryId, kind: { $in: BACK_OFFICE_KINDS }, deletedAt: null });
+  return kinds.length === BACK_OFFICE_KINDS.length;
 }
 
 export async function uploadAgentPhoto(userId: string, file: File) {
@@ -105,9 +120,11 @@ export async function readDocument(id: string, actor: Actor) {
     if (!hasPermission(actor.adminRole, 'documents.view')) throw notFound();
   } else {
     if (!doc.enquiryId) throw notFound();
-    const { relation } = await loadForActor(String(doc.enquiryId), actor).catch(() => ({ relation: null }));
+    const { relation, enq } = await loadForActor(String(doc.enquiryId), actor).catch(() => ({ relation: null, enq: null }));
     // Offered-but-not-accepted agents never see customer documents.
     if (relation !== 'customer' && relation !== 'assigned_agent') throw notFound();
+    // Back-office documents stay private until they are sent.
+    if (isBackOfficeKind(doc.kind) && !enq?.delivery?.sentAt) throw notFound();
   }
   const buf = await getFile({ driver: doc.storageDriver as 'local' | 's3', key: doc.storageKey });
   return { doc, buf };
@@ -125,6 +142,8 @@ export async function softDeleteDocument(id: string, actor: Actor) {
     const enq = doc.enquiryId ? await Enquiry.findById(doc.enquiryId, { status: 1 }).lean() : null;
     if (enq && ['completed', 'cancelled'].includes(enq.status as EnquiryStatus)) throw conflict('Documents of closed enquiries cannot be removed.');
   }
+  if (isBackOfficeKind(doc.kind) && doc.enquiryId && (await Enquiry.exists({ _id: doc.enquiryId, 'delivery.sentAt': { $ne: null } })))
+    throw conflict('This document has already been sent to the agent and cannot be removed.');
   doc.deletedAt = new Date();
   await doc.save();
   if (doc.enquiryId) await logActivity({ enquiryId: doc.enquiryId, actorId: actor.id, actorRole: actor.role, action: 'document_removed', note: doc.originalName, internal: actor.role === 'admin' });

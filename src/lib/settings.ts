@@ -69,7 +69,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   otp: { requireForCustomers: true },
   uploads: { maxSizeMb: 10 },
   content: {
-    brandName: 'RentSetu',
+    brandName: 'Legalwing',
     heroTitle: 'Rent agreements, prepared at your doorstep',
     heroSubtitle:
       'Book a verified agreement expert near you. They visit, check your documents, prepare the Leave & License agreement and help both parties sign — you track every step live.',
@@ -89,7 +89,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
       },
       {
         q: 'Is my location shared continuously?',
-        a: "Your property location is shared only with the agent who accepts your enquiry. The agent's live location is shown to you only while they have turned on tracking for your visit.",
+        a: "Your property location is shared only with the agent you choose or who accepts your enquiry. After accepting, the agent's live location is shown to you while they share it for your visit.",
       },
     ],
     disclaimer:

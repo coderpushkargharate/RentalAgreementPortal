@@ -2,7 +2,7 @@ import { Enquiry, type EnquiryDoc } from '@/models/Enquiry';
 import { AgentProfile } from '@/models/AgentProfile';
 import type { Actor } from './auth/guard';
 import { conflict, forbidden, tooMany } from './http';
-import { computeRoute } from './maps/google';
+import { computeRoute, mapsServerConfigured } from './maps/google';
 import { fromPoint, toPoint, type LatLng } from './geo';
 import { getSettings } from './settings';
 import { logActivity } from './enquiry/activity';
@@ -17,6 +17,7 @@ import { TRACKABLE_STATUSES, type EnquiryStatus } from './constants';
 //    (lib/enquiry/service.ts transition(), assignment/engine.ts).
 //  * Customers and admins see the location only while tracking is active.
 
+// Google Routes calls cost money, so they are spaced out; the built-in estimate is free.
 const ETA_REFRESH_MS = 120_000;
 
 async function assigned(id: string, actor: Actor): Promise<EnquiryDoc> {
@@ -28,9 +29,11 @@ async function assigned(id: string, actor: Actor): Promise<EnquiryDoc> {
 export async function setTracking(id: string, actor: Actor, on: boolean) {
   const enq = await assigned(id, actor);
   if (on && !TRACKABLE_STATUSES.includes(enq.status as EnquiryStatus)) throw conflict('Location sharing is only available during an active visit.');
+  if (on && enq.tracking?.active) return { active: true };
   const now = new Date();
+  // Never show an old point or distance as if it were live.
   const set = on ? { 'tracking.active': true, 'tracking.startedAt': now } : { 'tracking.active': false, 'tracking.stoppedAt': now };
-  await Enquiry.updateOne({ _id: enq._id, assignedAgentId: enq.assignedAgentId }, { $set: set });
+  await Enquiry.updateOne({ _id: enq._id, assignedAgentId: enq.assignedAgentId }, { $set: set, $unset: { 'tracking.location': 1, 'tracking.updatedAt': 1, eta: 1 } });
   await logActivity({ enquiryId: enq._id, actorId: actor.id, actorRole: 'agent', action: on ? 'tracking_on' : 'tracking_off', note: on ? 'Agent started sharing live location' : 'Agent stopped sharing live location' });
   return { active: on };
 }
@@ -51,7 +54,7 @@ export async function updateLocation(id: string, actor: Actor, p: LatLng, accura
   const set: Record<string, unknown> = { 'tracking.location': toPoint(p), 'tracking.updatedAt': now, 'tracking.accuracyM': accuracyM };
   const dest = fromPoint(enq.property.location)!;
   const etaAge = enq.eta?.computedAt ? now.getTime() - new Date(enq.eta.computedAt).getTime() : Infinity;
-  if (etaAge > ETA_REFRESH_MS && ['accepted', 'on_the_way'].includes(enq.status)) {
+  if (etaAge > (mapsServerConfigured() ? ETA_REFRESH_MS : 0) && ['accepted', 'on_the_way'].includes(enq.status)) {
     const r = await computeRoute(p, dest);
     set.eta = { minutes: r.minutes, distanceKm: r.distanceKm, source: r.source, computedAt: now };
   }

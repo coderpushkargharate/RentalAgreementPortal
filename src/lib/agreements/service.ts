@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { Agreement, AgreementTemplate, DocumentFile } from '@/models/misc';
-import type { EnquiryDoc } from '@/models/Enquiry';
+import { Enquiry, type EnquiryDoc } from '@/models/Enquiry';
 import type { Actor } from '../auth/guard';
 import { hasPermission } from '../auth/permissions';
 import { ApiError, conflict, forbidden, notFound } from '../http';
@@ -10,7 +10,7 @@ import { getSettings } from '../settings';
 import { loadForActor, transition } from '../enquiry/service';
 import { logActivity } from '../enquiry/activity';
 import { putFile } from '../documents/storage';
-import { PROPERTY_TYPE_LABELS, type PropertyType } from '../constants';
+import { PROPERTY_TYPE_LABELS, type DocumentKind, type PropertyType } from '../constants';
 import { buildAgreementPdf } from './pdf';
 import { missingRequired, placeholderValues, renderTemplate, type AgreementDetails } from './render';
 
@@ -94,6 +94,10 @@ export async function updateAgreementDetails(enquiryId: string, actor: Actor, pa
   const set: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) if (v !== undefined) set[`details.${k}`] = v;
   await Agreement.updateOne({ _id: ag._id }, { $set: set, $push: { history: { stage: ag.stage, action: 'details_updated', by: actor.id, byRole: actor.role, at: new Date() } } });
+  // The terms agreed at the visit replace those of the booking (agreement period, renewals).
+  const terms: Record<string, unknown> = {};
+  for (const k of ['monthlyRent', 'securityDeposit', 'durationMonths', 'startDate'] as const) if (patch[k] !== undefined) terms[`terms.${k}`] = patch[k];
+  if (Object.keys(terms).length) await Enquiry.updateOne({ _id: enq._id }, { $set: terms });
   await logActivity({ enquiryId: enq._id, actorId: actor.id, actorRole: actor.role, action: 'agreement_details', note: 'Agreement details updated', internal: true });
   return Agreement.findById(ag._id).lean();
 }
@@ -171,8 +175,9 @@ export async function recordStatutoryStep(enquiryId: string, actor: Actor, step:
   if (!ag) throw notFound('Agreement not found.');
   if (!['signed', 'e_stamped'].includes(ag.stage) && !(step === 'e_stamped' && ag.stage === 'prepared'))
     throw conflict(step === 'registered' ? 'The agreement must be signed before registration.' : 'Prepare the agreement first.');
-  const kind = step === 'e_stamped' ? 'e_stamp_certificate' : 'registration_receipt';
-  const proof = await DocumentFile.findOne({ enquiryId: enq._id, kind, deletedAt: null }).sort({ createdAt: -1 }).lean();
+  // The final registered copy uploaded by the back office is also valid proof of registration.
+  const kinds: DocumentKind[] = step === 'e_stamped' ? ['e_stamp_certificate'] : relation === 'admin' ? ['registration_receipt', 'registered_agreement'] : ['registration_receipt'];
+  const proof = await DocumentFile.findOne({ enquiryId: enq._id, kind: { $in: kinds }, deletedAt: null }).sort({ createdAt: -1 }).lean();
   if (!proof) throw new ApiError(409, 'proof_required', `Upload the ${step === 'e_stamped' ? 'e-stamp certificate' : 'registration receipt'} first.`);
   const set: Record<string, unknown> =
     step === 'e_stamped' ? { eStampReference: reference, eStampDocId: proof._id } : { stage: 'registered', registrationReference: reference, registrationDocId: proof._id };

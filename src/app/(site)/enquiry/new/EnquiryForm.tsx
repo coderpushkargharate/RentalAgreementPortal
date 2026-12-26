@@ -7,8 +7,9 @@ import { api, ApiClientError, uuid } from '@/lib/client/api';
 import { PROPERTY_TYPES, PROPERTY_TYPE_LABELS, VISIT_SLOTS, VISIT_SLOT_LABELS, DOCUMENT_KIND_LABELS, type DocumentKind } from '@/lib/constants';
 import { inr } from '@/lib/format';
 import { LocationPicker, type LocationSource } from '@/components/maps/LocationPicker';
+import { AgentPicker } from '@/components/enquiry/AgentPicker';
 import { LoginForm, RegisterForm } from '@/components/auth/AuthForms';
-import { Button, Card, Checkbox, Input, Notice, Select, Textarea, cx, PageSkeleton } from '@/components/ui';
+import { Button, Card, Checkbox, Input, Notice, Select, Textarea, cx, PageSkeleton, useUi } from '@/components/ui';
 
 type Me = { id: string; role: string; name: string; mobile: string; email?: string } | null;
 type Config = { pricing: { code: string; name: string; description?: string; price: number; priceNote?: string }[]; maps: { browserKeyConfigured: boolean; serverConfigured: boolean } };
@@ -25,8 +26,11 @@ const STEPS = [
 
 const UPLOAD_KINDS: DocumentKind[] = ['owner_id_proof', 'tenant_id_proof', 'property_proof', 'other'];
 
-export function EnquiryForm() {
+/** `staff` = an admin booking on behalf of a customer. */
+export function EnquiryForm({ staff = false }: { staff?: boolean }) {
   const router = useRouter();
+  const { confirm, toast } = useUi();
+  const [customerMobile, setCustomerMobile] = useState('');
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [config, setConfig] = useState<Config | null>(null);
   const [step, setStep] = useState(0);
@@ -61,6 +65,7 @@ export function EnquiryForm() {
     visitSlot: 'morning' as (typeof VISIT_SLOTS)[number],
     instructions: '',
   });
+  const [agent, setAgent] = useState<{ id: string; name: string } | null>(null);
   const [files, setFiles] = useState<{ file: File; kind: DocumentKind }[]>([]);
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
 
@@ -87,8 +92,9 @@ export function EnquiryForm() {
   // Pre-fill the customer's own side (owner or tenant) when it is still empty.
   function chooseRole(role: typeof f.customerRole) {
     const patch: Partial<typeof f> = { customerRole: role };
-    if (me && role === 'tenant' && !f.tenantName) Object.assign(patch, { tenantName: f.customerName, tenantMobile: me.mobile });
-    if (me && role === 'owner' && !f.ownerName) Object.assign(patch, { ownerName: f.customerName, ownerMobile: me.mobile });
+    const own = staff ? customerMobile : me?.mobile;
+    if (own && role === 'tenant' && !f.tenantName) Object.assign(patch, { tenantName: f.customerName, tenantMobile: own });
+    if (own && role === 'owner' && !f.ownerName) Object.assign(patch, { ownerName: f.customerName, ownerMobile: own });
     set(patch);
   }
 
@@ -103,7 +109,8 @@ export function EnquiryForm() {
       if (!/^[1-9]\d{5}$/.test(f.pinCode.trim())) e.pinCode = 'Enter a valid 6-digit PIN code';
     }
     if (s === 1) {
-      if (f.customerName.trim().length < 2) e.customerName = 'Enter your name';
+      if (f.customerName.trim().length < 2) e.customerName = staff ? "Enter the customer's name" : 'Enter your name';
+      if (staff && !/^(\+?91)?[6-9]\d{9}$/.test(customerMobile.replace(/[\s-]/g, ''))) e.customerMobile = 'Enter a valid 10-digit mobile';
       if (!f.monthlyRent || Number(f.monthlyRent) < 0) e.monthlyRent = 'Enter the monthly rent';
       if (f.securityDeposit === '' || Number(f.securityDeposit) < 0) e.securityDeposit = 'Enter the security deposit (0 if none)';
       const d = Number(f.durationMonths);
@@ -152,8 +159,9 @@ export function EnquiryForm() {
         requiredServices: f.services,
         preferredVisit: { date: f.visitDate, slot: f.visitSlot },
         instructions: f.instructions,
+        preferredAgentId: agent?.id,
       };
-      const r = await api<{ id: string; enquiryId: string }>('/api/enquiries', { body });
+      const r = await api<{ id: string; enquiryId: string; newCustomer?: { mobile: string; password: string } | null }>(staff ? '/api/admin/bookings' : '/api/enquiries', { body: staff ? { ...body, customerMobile } : body });
       // Attach documents (each upload is independent; failures are reported on the tracking page).
       let failed = 0;
       for (const x of files) {
@@ -161,6 +169,12 @@ export function EnquiryForm() {
         fd.set('kind', x.kind);
         fd.set('file', x.file);
         await api(`/api/enquiries/${r.id}/documents`, { form: fd }).catch(() => failed++);
+      }
+      if (staff) {
+        if (failed) toast(`${failed} file(s) could not be uploaded. Add them from the booking page.`, 'error');
+        if (r.newCustomer) await confirm({ title: `${r.enquiryId} booked`, body: <>A customer login was created. Share it with the customer now; the password is not shown again.<br /><br />Mobile: <strong>{r.newCustomer.mobile}</strong><br />Temporary password: <strong>{r.newCustomer.password}</strong></>, confirmLabel: 'Open booking' });
+        router.push(`/admin/enquiries/${r.id}`);
+        return;
       }
       router.push(`/account/enquiries/${r.id}?new=1${failed ? `&uploadFailed=${failed}` : ''}`);
     } catch (e) {
@@ -177,7 +191,7 @@ export function EnquiryForm() {
 
   if (me === undefined || !config) return <PageSkeleton />;
 
-  if (!me || me.role !== 'customer') {
+  if (!staff && (!me || me.role !== 'customer')) {
     return (
       <div className="mx-auto max-w-xl">
         <Card>
@@ -224,7 +238,10 @@ export function EnquiryForm() {
           <div className="space-y-5">
             <LocationPicker
               value={loc}
-              onChange={setLoc}
+              onChange={(v) => {
+                setLoc(v);
+                setAgent(null); // the list depends on the location
+              }}
               error={errors.location}
               onResolved={(a) =>
                 setF((x) => ({
@@ -266,11 +283,12 @@ export function EnquiryForm() {
 
       {step === 1 && (
         <div className="space-y-5">
-          <Card title="Your details">
+          <Card title={staff ? 'Customer details' : 'Your details'}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Your name" required value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} error={errors.customerName} />
+              {staff && <Input label="Customer mobile" required type="tel" inputMode="numeric" value={customerMobile} onChange={(e) => setCustomerMobile(e.target.value)} error={errors.customerMobile} hint="Used to find or create the customer's account" className="sm:col-span-2" />}
+              <Input label={staff ? 'Customer name' : 'Your name'} required value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} error={errors.customerName} />
               <Input label="Email (for the agreement copy)" type="email" value={f.customerEmail} onChange={(e) => set({ customerEmail: e.target.value })} error={errors.customerEmail} />
-              <Select label="You are the" value={f.customerRole} onChange={(e) => chooseRole(e.target.value as typeof f.customerRole)} className="sm:col-span-2">
+              <Select label={staff ? 'Customer is the' : 'You are the'} value={f.customerRole} onChange={(e) => chooseRole(e.target.value as typeof f.customerRole)} className="sm:col-span-2">
                 <option value="tenant">Tenant (licensee)</option>
                 <option value="owner">Owner (licensor)</option>
                 <option value="agent_of_party">Booking for someone else</option>
@@ -347,6 +365,12 @@ export function EnquiryForm() {
               <Textarea className="sm:col-span-2" label="Additional instructions" placeholder="Landmark, parking, gate code, when to call…" value={f.instructions} onChange={(e) => set({ instructions: e.target.value })} maxLength={2000} />
             </div>
           </Card>
+          {loc && (
+            <Card title={staff ? 'Agent' : 'Choose your agent'}>
+              <AgentPicker allowAuto place={{ lat: loc.lat, lng: loc.lng, pinCode: f.pinCode, area: f.area, city: f.city }} value={agent?.id || null} onChange={(id, name) => setAgent(id ? { id, name: name || '' } : null)} />
+              <p className="mt-3 text-xs text-slate-500">The agent you choose is asked first and sees your name, mobile number and address. If they cannot come, another nearby agent is found.</p>
+            </Card>
+          )}
           <Card title="Documents (optional)">
             <p className="mb-3 text-sm text-slate-500">Attach ID proofs or property papers now, or later from your enquiry page. PDF, JPG, PNG or WEBP up to 10 MB each. Only the agent who accepts your enquiry can see them.</p>
             <div className="space-y-2">
@@ -374,7 +398,10 @@ export function EnquiryForm() {
                   multiple
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   onChange={(e) => {
-                    const list = Array.from(e.target.files || []).filter((x) => x.size <= 10 * 1024 * 1024);
+                    const all = Array.from(e.target.files || []);
+                    const list = all.filter((x) => x.size <= 10 * 1024 * 1024);
+                    if (list.length < all.length) toast(`${all.length - list.length} file(s) are larger than 10 MB and were not added.`, 'error');
+                    if (files.length + list.length > 8) toast('You can attach up to 8 files here. Add the rest from the booking page.', 'error');
                     setFiles([...files, ...list.map((file) => ({ file, kind: 'other' as DocumentKind }))].slice(0, 8));
                     e.target.value = '';
                   }}
@@ -395,6 +422,7 @@ export function EnquiryForm() {
             <Row k="Rent / deposit" v={`${inr(Number(f.monthlyRent))} / month · ${inr(Number(f.securityDeposit))} deposit`} />
             <Row k="Term" v={`${f.durationMonths} months from ${f.startDate}`} />
             <Row k="Visit" v={`${f.visitDate} · ${VISIT_SLOT_LABELS[f.visitSlot]}`} />
+            <Row k="Agent" v={agent?.name || 'Nearest available agent'} />
             <Row k="Documents" v={files.length ? `${files.length} file(s) to upload` : 'None now'} />
           </dl>
           <div className="mt-5 flex items-center justify-between rounded-xl bg-brand-50 px-4 py-3">
@@ -416,7 +444,7 @@ export function EnquiryForm() {
           </Button>
         ) : (
           <Button variant="accent" size="lg" onClick={submit} loading={submitting}>
-            Submit enquiry
+            {staff ? 'Create booking' : 'Submit enquiry'}
           </Button>
         )}
       </div>

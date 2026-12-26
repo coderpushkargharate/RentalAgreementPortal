@@ -9,7 +9,7 @@ import { cx } from '@/lib/cx';
 export { cx };
 
 /* --------------------------------- Button --------------------------------- */
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent' | 'outline';
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent' | 'outline' | 'success' | 'reject';
 const VARIANTS: Record<Variant, string> = {
   primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm shadow-brand-900/10',
   accent: 'bg-accent-500 text-white hover:bg-accent-600 shadow-sm',
@@ -17,6 +17,8 @@ const VARIANTS: Record<Variant, string> = {
   outline: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
   ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
   danger: 'bg-rose-600 text-white hover:bg-rose-700',
+  success: 'bg-emerald-700 text-white hover:bg-emerald-800',
+  reject: 'border border-rose-500 bg-white text-rose-700 hover:bg-rose-50',
 };
 const SIZES = { sm: 'h-8 px-3 text-sm gap-1.5 rounded-lg', md: 'h-10 px-4 text-[15px] gap-2 rounded-xl', lg: 'h-12 px-6 text-base gap-2 rounded-xl' };
 
@@ -166,23 +168,31 @@ export function Badge({ tone = 'slate', children, className }: { tone?: Tone; ch
   return <span className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', TONES[tone], className)}>{children}</span>;
 }
 
-const STATUS_TONE: Record<EnquiryStatus, Tone> = {
-  pending_assignment: 'amber',
-  offered: 'amber',
-  manual_queue: 'red',
-  accepted: 'blue',
-  on_the_way: 'violet',
-  arrived: 'violet',
-  in_progress: 'brand',
-  agreement_prepared: 'brand',
-  signed: 'green',
-  completed: 'green',
-  cancelled: 'slate',
+// Solid pills: white text on shades dark enough to read (>= 4.5:1).
+const STATUS_COLOR: Record<EnquiryStatus, string> = {
+  pending_assignment: 'bg-amber-700',
+  offered: 'bg-amber-700',
+  manual_queue: 'bg-rose-600',
+  accepted: 'bg-sky-700',
+  on_the_way: 'bg-sky-700',
+  arrived: 'bg-brand-600',
+  in_progress: 'bg-orange-700',
+  agreement_prepared: 'bg-violet-600',
+  signed: 'bg-teal-700',
+  completed: 'bg-emerald-700',
+  cancelled: 'bg-slate-500',
 };
 
 export function StatusBadge({ status }: { status: string }) {
   const s = status as EnquiryStatus;
-  return <Badge tone={STATUS_TONE[s] || 'slate'}>{STATUS_LABELS[s] || status}</Badge>;
+  return <span className={cx('inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-white', STATUS_COLOR[s] || 'bg-slate-500')}>{STATUS_LABELS[s] || status}</span>;
+}
+
+export function Avatar({ name, src, className }: { name: string; src?: string | null; className?: string }) {
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('');
+  // eslint-disable-next-line @next/next/no-img-element
+  if (src) return <img src={src} alt="" className={cx('size-9 shrink-0 rounded-full object-cover', className)} />;
+  return <span aria-hidden className={cx('grid size-9 shrink-0 place-items-center rounded-full bg-brand-100 text-xs font-bold text-brand-800', className)}>{initials || '?'}</span>;
 }
 
 export function Skeleton({ className }: { className?: string }) {

@@ -8,10 +8,12 @@ export const metadata: Metadata = { title: 'Admin sign in', robots: { index: fal
 
 export default function AdminLoginPage() {
   return (
-    <div className="min-h-dvh bg-gradient-to-b from-slate-900 to-brand-950">
+    <div className="min-h-dvh bg-gradient-to-b from-navy-950 to-navy-800">
       <AuthCard
+        dark
         logo
-        title="Admin console"
+        portal="admin"
+        title="Admin sign in"
         subtitle={
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="size-4 text-brand-600" /> Authorised staff only. Sessions expire after 12 hours.

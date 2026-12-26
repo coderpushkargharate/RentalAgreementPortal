@@ -1,20 +1,43 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { MapPinOff, Radio, ShieldCheck } from 'lucide-react';
 import { api, ApiClientError } from '@/lib/client/api';
 import { geoErrorMessage } from '../maps/LocationPicker';
 import { Button, Notice } from '../ui';
 
 const SEND_EVERY_MS = 20_000;
+// Remembers that THIS device is the one sharing, so a reload resumes by itself while
+// another device (an office computer, say) never starts sending its own position.
+const deviceKey = (id: string) => `live-location:${id}`;
+const remember = (id: string, on: boolean) => {
+  try {
+    if (on) localStorage.setItem(deviceKey(id), '1');
+    else localStorage.removeItem(deviceKey(id));
+  } catch {
+    // Storage blocked: the agent can still tap Resume.
+  }
+};
+
+// Set when the agent accepts (they were told sharing starts); used once by the job page.
+const openKey = (id: string) => `live-location-open:${id}`;
+export const shareOnOpen = (id: string) => {
+  try {
+    sessionStorage.setItem(openKey(id), '1');
+  } catch {}
+};
+
+export type LiveLocationHandle = { start: () => Promise<void> };
 
 /**
  * Consent-based live location for ONE accepted enquiry.
- * - Nothing is tracked until the agent taps "Share live location".
+ * - Nothing is tracked until the agent accepts the job (the offer says that sharing starts),
+ *   taps "Share live location", or starts travelling with the "share" box ticked.
+ *   The browser also asks for permission; refusing it turns sharing off.
  * - Location is sent only while this page is open and sharing is on.
  * - The server stops tracking automatically on completion / cancellation.
  */
-export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { enquiryId: string; serverActive: boolean; canTrack: boolean; onChange: () => void }) {
+export function LiveLocation({ ref, enquiryId, serverActive, canTrack, onChange }: { ref?: Ref<LiveLocationHandle>; enquiryId: string; serverActive: boolean; canTrack: boolean; onChange: () => void }) {
   const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'amber' | 'red' | 'blue'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -22,6 +45,7 @@ export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { 
   const watchId = useRef<number | null>(null);
   const lastPos = useRef<GeolocationPosition | null>(null);
   const lastSentAt = useRef(0);
+  const starting = useRef(false);
 
   const stopWatch = () => {
     if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current);
@@ -64,7 +88,7 @@ export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { 
       },
       (err) => {
         setMsg({ tone: 'red', text: geoErrorMessage(err) });
-        if (err.code === 1) stopWatch();
+        if (err.code === 1) void stop();
       },
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: 30_000 },
     );
@@ -92,21 +116,59 @@ export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { 
 
   useEffect(() => () => stopWatch(), []);
 
+  // Resume after a reload on the device that was sharing.
+  useEffect(() => {
+    if (!serverActive || watchId.current != null) return;
+    let mine = false;
+    try {
+      mine = localStorage.getItem(deviceKey(enquiryId)) === '1';
+    } catch {}
+    if (!mine) return;
+    const t = setTimeout(startWatch, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverActive, enquiryId]);
+
+  // Phones stop sending when the screen locks, so keep it on while sharing (where supported).
+  useEffect(() => {
+    if (!sending || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let ended = false;
+    const hold = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.wakeLock.request('screen').then((l) => (ended ? void l.release() : (lock = l)), () => null);
+    };
+    hold();
+    document.addEventListener('visibilitychange', hold);
+    return () => {
+      ended = true;
+      document.removeEventListener('visibilitychange', hold);
+      void lock?.release();
+    };
+  }, [sending]);
+
   async function start() {
+    if (starting.current || (serverActive && watchId.current != null)) return;
+    starting.current = true;
     setBusy(true);
     try {
       await api(`/api/enquiries/${enquiryId}/tracking`, { body: { action: 'start' } });
-      lastSentAt.current = 0;
-      startWatch();
+      remember(enquiryId, true);
+      if (watchId.current == null) {
+        lastSentAt.current = 0;
+        startWatch();
+      }
       onChange();
     } catch (e) {
       setMsg({ tone: 'red', text: (e as Error).message });
     } finally {
+      starting.current = false;
       setBusy(false);
     }
   }
   async function stop() {
     setBusy(true);
+    remember(enquiryId, false);
     stopWatch();
     try {
       await api(`/api/enquiries/${enquiryId}/tracking`, { body: { action: 'stop' } });
@@ -117,6 +179,23 @@ export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { 
       setBusy(false);
     }
   }
+
+  useImperativeHandle(ref, () => ({ start }));
+
+  // Just accepted: begin sharing, once.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        if (!sessionStorage.getItem(openKey(enquiryId))) return;
+        sessionStorage.removeItem(openKey(enquiryId));
+      } catch {
+        return;
+      }
+      void start();
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enquiryId]);
 
   if (!canTrack && !serverActive) return null;
 
@@ -129,13 +208,19 @@ export function LiveLocation({ enquiryId, serverActive, canTrack, onChange }: { 
             <p className="font-semibold text-slate-900">{serverActive ? (sending ? 'Sharing live location' : 'Sharing is on — not sending from this device') : 'Live location is off'}</p>
             <p className="text-xs text-slate-600">
               {sending && lastSent ? `Last sent ${lastSent.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}. ` : ''}
-              Shared only with this customer, only for this visit. Stops automatically when the job ends.
+              Shared only with this customer, only for this visit. Keep this page open while travelling. Stops automatically when the job ends.
             </p>
           </div>
         </div>
         <div className="flex gap-2">
           {serverActive && !sending && (
-            <Button size="sm" onClick={startWatch}>
+            <Button
+              size="sm"
+              onClick={() => {
+                remember(enquiryId, true);
+                startWatch();
+              }}
+            >
               Resume on this device
             </Button>
           )}

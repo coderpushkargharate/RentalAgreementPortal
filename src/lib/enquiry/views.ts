@@ -5,7 +5,7 @@ import { User } from '@/models/User';
 import { Activity, Agreement, DocumentFile } from '@/models/misc';
 import { fromPoint, haversineKm, round1, directionsUrl } from '../geo';
 import type { SystemSettings } from '../settings';
-import type { EnquiryStatus } from '../constants';
+import { isBackOfficeKind, type EnquiryStatus } from '../constants';
 
 // What each party may see of an enquiry. These projections are the only way
 // enquiry data leaves the API, so privacy rules live in one place:
@@ -18,9 +18,9 @@ import type { EnquiryStatus } from '../constants';
 
 const ON_THE_WAY_OR_LATER: EnquiryStatus[] = ['on_the_way', 'arrived', 'in_progress', 'agreement_prepared', 'signed', 'completed'];
 
-async function docsFor(enquiryId: Types.ObjectId) {
+async function docsFor(enquiryId: Types.ObjectId, showBackOffice: boolean) {
   const docs = await DocumentFile.find({ enquiryId, deletedAt: null }).sort({ createdAt: 1 }).lean();
-  return docs.map((d) => ({
+  return docs.filter((d) => showBackOffice || !isBackOfficeKind(d.kind)).map((d) => ({
     id: String(d._id),
     kind: d.kind,
     name: d.originalName,
@@ -69,6 +69,7 @@ function base(e: EnquiryDoc) {
     preferredVisit: e.preferredVisit,
     pricing: e.pricing,
     timeline: e.timeline,
+    delivery: e.delivery || {},
   };
 }
 
@@ -86,6 +87,9 @@ export async function customerView(e: EnquiryDoc, settings: SystemSettings) {
   const showMobile = a && (vis === 'after_accept' || (vis === 'on_the_way' && ON_THE_WAY_OR_LATER.includes(e.status as EnquiryStatus)));
   const propertyLoc = fromPoint(e.property.location);
   const live = e.tracking?.active ? fromPoint(e.tracking.location) : null;
+  // The agent this customer asked for, while the answer is pending.
+  const asked = e.status === 'offered' && e.assignment?.requestedAgentId ? e.assignment.offers.find((o) => o.response === 'pending' && String(o.agentId) === String(e.assignment.requestedAgentId)) : null;
+  const askedAgent = asked ? await agentPublic(asked.agentId) : null;
   return {
     ...base(e),
     property: { ...base(e).property, address: e.property.address, location: propertyLoc },
@@ -103,13 +107,17 @@ export async function customerView(e: EnquiryDoc, settings: SystemSettings) {
           mobile: showMobile ? a.user.mobile : null,
           email: settings.privacy.showAgentEmail ? a.user.email : null,
           photoUrl: a.profile.photoDocId ? `/api/documents/${a.profile.photoDocId}` : null,
+          // Rounded, from their usual base: the same figure shown when choosing an agent.
+          distanceKm: propertyLoc && fromPoint(a.profile.baseLocation) ? Math.max(1, Math.round(haversineKm(fromPoint(a.profile.baseLocation)!, propertyLoc))) : null,
           mobileHiddenReason: showMobile ? null : vis === 'hidden' ? 'Contact via support' : 'Shown once the agent is on the way',
         }
       : null,
-    tracking: { active: Boolean(e.tracking?.active && live), location: live, updatedAt: e.tracking?.updatedAt },
-    eta: e.eta?.minutes != null ? e.eta : null,
+    requestedAgent: askedAgent?.user ? { id: String(asked!.agentId), name: askedAgent.user.name, expiresAt: asked!.expiresAt } : null,
+    tracking: { active: Boolean(e.tracking?.active && live), location: live, updatedAt: e.tracking?.updatedAt, ageSeconds: live && e.tracking?.updatedAt ? Math.max(0, Math.round((Date.now() - new Date(e.tracking.updatedAt).getTime()) / 1000)) : null },
+    // How far the agent is: only from their shared live position, never from their base.
+    eta: live && e.eta?.minutes != null && ['accepted', 'on_the_way'].includes(e.status) ? e.eta : null,
     directionsUrl: propertyLoc ? directionsUrl(propertyLoc, live) : null,
-    documents: await docsFor(e._id),
+    documents: await docsFor(e._id, Boolean(e.delivery?.sentAt)),
     agreement: await agreementFor(e._id),
     activity: await timeline(e._id, false),
   };
@@ -118,6 +126,20 @@ export async function customerView(e: EnquiryDoc, settings: SystemSettings) {
 export async function agentView(e: EnquiryDoc, agentProfileId: string, relation: 'assigned_agent' | 'offered_agent') {
   const myOffer = (e.assignment?.offers || []).filter((o) => String(o.agentId) === agentProfileId).pop();
   const loc = fromPoint(e.property.location)!;
+  if (relation === 'offered_agent' && String(e.assignment?.requestedAgentId) === agentProfileId) {
+    // The customer picked this agent by name, so they see who and where before deciding.
+    // ID documents and the agreement still unlock only on acceptance.
+    return {
+      ...base(e),
+      relation,
+      chosen: true,
+      customer: e.customer,
+      property: { ...base(e).property, address: e.property.address, location: loc },
+      instructions: e.instructions,
+      directionsUrl: directionsUrl(loc),
+      offer: myOffer ? { distanceKm: myOffer.distanceKm, drivingDistanceKm: myOffer.drivingDistanceKm, etaMinutes: myOffer.etaMinutes, expiresAt: myOffer.expiresAt } : null,
+    };
+  }
   if (relation === 'offered_agent') {
     // Approximate (~1 km) location until accepted.
     return {
@@ -148,7 +170,7 @@ export async function agentView(e: EnquiryDoc, agentProfileId: string, relation:
     distanceKm: from ? round1(haversineKm(from, loc)) : null,
     directionsUrl: directionsUrl(loc),
     offer: myOffer ? { distanceKm: myOffer.distanceKm, etaMinutes: myOffer.etaMinutes } : null,
-    documents: await docsFor(e._id),
+    documents: await docsFor(e._id, Boolean(e.delivery?.sentAt)),
     agreement: await agreementFor(e._id),
     activity: await timeline(e._id, false),
   };
@@ -182,7 +204,7 @@ export async function adminView(e: EnquiryDoc, opts: { canSeeLocation: boolean }
       roundExpiresAt: e.assignment?.roundExpiresAt,
       offers: (e.assignment?.offers || []).map((o) => ({ ...o, agentId: String(o.agentId), agentName: nameOf(o.agentId) })),
     },
-    agent: a?.user ? { id: String(a.profile._id), name: a.user.name, mobile: a.user.mobile, email: a.user.email, availability: a.profile.availability } : null,
+    agent: a?.user ? { id: String(a.profile._id), name: a.user.name, mobile: a.user.mobile, email: a.user.email, availability: a.profile.availability, photoUrl: a.profile.photoDocId ? `/api/documents/${a.profile.photoDocId}` : null } : null,
     tracking: {
       active: Boolean(e.tracking?.active),
       // Live agent location is visible to admins only with the agent's consent (tracking on) and permission.
@@ -190,7 +212,7 @@ export async function adminView(e: EnquiryDoc, opts: { canSeeLocation: boolean }
       updatedAt: e.tracking?.updatedAt,
     },
     eta: e.eta?.minutes != null ? e.eta : null,
-    documents: await docsFor(e._id),
+    documents: await docsFor(e._id, true),
     agreement: await agreementFor(e._id),
     activity: await timeline(e._id, true),
   };
@@ -212,6 +234,8 @@ export function listRow(e: EnquiryDoc) {
     visitDate: e.preferredVisit?.date,
     visitSlot: e.preferredVisit?.slot,
     total: e.pricing?.total || 0,
+    requiredServices: e.requiredServices,
+    paymentStatus: e.payment?.status || 'unpaid',
     assignedAgentId: e.assignedAgentId ? String(e.assignedAgentId) : null,
   };
 }

@@ -61,6 +61,7 @@ export async function createEnquiry(actor: Actor, input: EnquiryCreateInput): Pr
       instructions: input.instructions,
       status: 'pending_assignment',
       pricing: { items, total },
+      ...(input.preferredAgentId ? { assignment: { preferredAgentId: new Types.ObjectId(input.preferredAgentId) } } : {}),
     });
     enquiry = doc.toObject() as Lean;
   } catch (e) {

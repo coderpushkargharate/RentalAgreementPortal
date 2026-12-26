@@ -15,7 +15,7 @@ const STEPS = [
 const PROMISES = [
   { icon: ShieldCheck, title: 'Verified agents', body: 'Every agent is reviewed and approved by our team before they receive enquiries.' },
   { icon: ClipboardCheck, title: 'Clear status at every step', body: 'Prepared, signed, e-stamped and registered are tracked separately — never blurred together.' },
-  { icon: BadgeCheck, title: 'Your data, protected', body: 'Your contact and documents are visible only to the agent who accepts your enquiry.' },
+  { icon: BadgeCheck, title: 'Your data, protected', body: 'Your contact details go only to the agent you choose or who accepts your enquiry. ID documents open only after they accept.' },
 ];
 
 export default async function Home() {
@@ -51,7 +51,7 @@ export default async function Home() {
               </div>
               <div className="relative h-44 bg-[linear-gradient(135deg,#e6f5f2_25%,#f1f8f6_25%,#f1f8f6_50%,#e6f5f2_50%,#e6f5f2_75%,#f1f8f6_75%)] bg-[length:28px_28px]">
                 <svg viewBox="0 0 300 170" className="absolute inset-0 size-full" aria-hidden>
-                  <path d="M40 140 C 90 120, 110 60, 170 70 S 250 40, 262 34" stroke="#1d766d" strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray="2 10" />
+                  <path d="M40 140 C 90 120, 110 60, 170 70 S 250 40, 262 34" stroke="#1259f0" strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray="2 10" />
                   <circle cx="40" cy="140" r="9" fill="#2563eb" stroke="#fff" strokeWidth="3" />
                   <circle cx="262" cy="34" r="10" fill="#f57c0b" stroke="#fff" strokeWidth="3" />
                 </svg>

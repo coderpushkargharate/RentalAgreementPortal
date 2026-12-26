@@ -182,6 +182,27 @@ const PricingSchema = new Schema(
 export const ServicePricing: Model<InferSchemaType<typeof PricingSchema>> =
   models.ServicePricing || model('ServicePricing', PricingSchema);
 
+/* ------------------------------ Agent payouts ----------------------------- */
+// An agent asks for earned commission; an admin transfers it outside the portal
+// and records the reference. No money moves through this application.
+const PayoutSchema = new Schema(
+  {
+    agentId: { type: Schema.Types.ObjectId, ref: 'AgentProfile', required: true },
+    amount: { type: Number, required: true, min: 1 },
+    upiId: { type: String, required: true, trim: true, maxlength: 100 },
+    status: { type: String, enum: ['requested', 'paid', 'rejected'], default: 'requested', index: true },
+    reference: { type: String, maxlength: 120 },
+    note: { type: String, maxlength: 300 },
+    decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    decidedAt: Date,
+  },
+  { timestamps: true },
+);
+PayoutSchema.index({ agentId: 1, createdAt: -1 });
+// At most one open request per agent, so a balance can never be requested twice.
+PayoutSchema.index({ agentId: 1 }, { name: 'one_open_request', unique: true, partialFilterExpression: { status: 'requested' } });
+export const Payout: Model<InferSchemaType<typeof PayoutSchema>> = models.Payout || model('Payout', PayoutSchema);
+
 /* ---------------------------------- OTPs ---------------------------------- */
 const OtpSchema = new Schema(
   {

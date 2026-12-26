@@ -7,7 +7,7 @@ import { AdminShell } from '@/components/layout/AdminShell';
 import { AdminProvider } from '@/components/admin/AdminContext';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = { title: { default: 'Admin', template: '%s · RentSetu Admin' }, robots: { index: false } };
+export const metadata: Metadata = { title: { default: 'Admin', template: '%s · Legalwing Admin' }, robots: { index: false } };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const s = await serverSession();

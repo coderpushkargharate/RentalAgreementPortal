@@ -104,6 +104,8 @@ export const EnquiryCreateSchema = z
     requiredServices: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(20).default([]),
     preferredVisit: z.object({ date: dateStr, slot: z.enum(VISIT_SLOTS) }),
     instructions: z.string().trim().max(2000).optional().default(''),
+    // Agent chosen by the customer; the nearest available one otherwise.
+    preferredAgentId: objectId.optional(),
   })
   .superRefine((v, ctx) => {
     const p = latLng.safeParse({ lat: v.property.lat, lng: v.property.lng });

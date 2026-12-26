@@ -77,6 +77,9 @@ const EnquirySchema = new Schema(
       roundExpiresAt: { type: Date, index: true },
       offers: { type: [OfferSchema], default: [] },
       excludedAgentIds: { type: [Schema.Types.ObjectId], default: [] },
+      // Agent picked by the customer: `preferred` until the offer goes out, then `requested`.
+      preferredAgentId: { type: Schema.Types.ObjectId, default: null },
+      requestedAgentId: { type: Schema.Types.ObjectId, default: null },
       mode: { type: String, enum: ['auto', 'manual'], default: 'auto' },
       lastRunAt: Date,
       note: String,
@@ -132,6 +135,14 @@ const EnquirySchema = new Schema(
       completedAt: Date,
       cancelledAt: Date,
     },
+    // Challan + registered agreement hand-over: back office -> agent -> customer.
+    delivery: {
+      sentAt: Date,
+      acknowledgedAt: Date,
+      outForDeliveryAt: Date,
+      deliveredAt: Date,
+    },
+    renewalReminderAt: Date,
     isDemo: { type: Boolean, default: false, index: true },
   },
   { timestamps: true },
@@ -192,6 +203,8 @@ export interface EnquiryDoc {
     roundExpiresAt?: Date | null;
     offers: Offer[];
     excludedAgentIds: Types.ObjectId[];
+    preferredAgentId?: Types.ObjectId | null;
+    requestedAgentId?: Types.ObjectId | null;
     mode?: string;
     lastRunAt?: Date;
     note?: string;
@@ -204,6 +217,8 @@ export interface EnquiryDoc {
   feedback?: { rating?: number; comment?: string; byRole?: string; at?: Date };
   cancellation?: { by?: string; reason?: string; at?: Date };
   timeline?: Partial<Record<'acceptedAt' | 'onTheWayAt' | 'arrivedAt' | 'startedAt' | 'preparedAt' | 'signedAt' | 'completedAt' | 'cancelledAt', Date>>;
+  delivery?: { sentAt?: Date; acknowledgedAt?: Date; outForDeliveryAt?: Date; deliveredAt?: Date };
+  renewalReminderAt?: Date;
   isDemo?: boolean;
   createdAt: Date;
   updatedAt: Date;

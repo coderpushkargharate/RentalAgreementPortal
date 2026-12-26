@@ -70,6 +70,8 @@ export const DOCUMENT_KINDS = [
   'signed_agreement',
   'e_stamp_certificate',
   'registration_receipt',
+  'government_challan',
+  'registered_agreement',
   'other',
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
@@ -82,8 +84,23 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {
   signed_agreement: 'Signed agreement',
   e_stamp_certificate: 'E-stamp certificate',
   registration_receipt: 'Registration receipt',
+  government_challan: 'Government challan',
+  registered_agreement: 'Registered agreement',
   other: 'Other',
 };
+
+/**
+ * Uploaded by the back office after signing. Agents and customers can only see
+ * them once an admin presses "Send to Agent App" (delivery.sentAt).
+ */
+export const BACK_OFFICE_KINDS = ['government_challan', 'registered_agreement'] as const;
+export type BackOfficeKind = (typeof BACK_OFFICE_KINDS)[number];
+export const BACK_OFFICE_MAX_MB: Record<BackOfficeKind, number> = { government_challan: 10, registered_agreement: 20 };
+export const isBackOfficeKind = (k: string): k is BackOfficeKind => (BACK_OFFICE_KINDS as readonly string[]).includes(k);
+export const BACK_OFFICE_STATUSES: EnquiryStatus[] = ['signed', 'completed'];
+
+export const DELIVERY_ACTIONS = ['send', 'acknowledge', 'out_for_delivery', 'delivered'] as const;
+export type DeliveryAction = (typeof DELIVERY_ACTIONS)[number];
 
 export const ROLES = ['customer', 'agent', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
@@ -112,6 +129,11 @@ export const NOTIFICATION_EVENTS = [
   'agent_registered',
   'agent_approved',
   'agent_rejected_registration',
+  'documents_sent',
+  'documents_delivered',
+  'renewal_reminder',
+  'payout_requested',
+  'payout_updated',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 

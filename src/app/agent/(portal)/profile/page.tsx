@@ -1,12 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { Camera, UserRound } from 'lucide-react';
+import { Bell, Camera, ChartColumn, Headset, UserRound, Wallet } from 'lucide-react';
 import { api, ApiClientError } from '@/lib/client/api';
 import { useApi, useFormInit } from '@/lib/client/hooks';
 import type { LatLng } from '@/lib/geo';
+import { RowLink, ScreenHeader } from '@/components/agent/parts';
 import { AgentProfileFields, emptyAgentProfile, profilePayload } from '@/components/agent/ProfileFields';
-import { Badge, Button, Card, DL, ErrorState, Input, PageHeader, PageSkeleton, useAction, useUi } from '@/components/ui';
+import { Badge, Button, Card, DL, ErrorState, Input, PageSkeleton, useAction, useUi } from '@/components/ui';
 
 type Me = {
   name: string;
@@ -74,8 +75,8 @@ export default function AgentProfile() {
 
   return (
     <>
-      <PageHeader title="Profile" />
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+      <ScreenHeader title="My Profile" />
+      <div className="space-y-4">
         <div className="space-y-4">
           <Card>
             <div className="flex flex-col items-center text-center">
@@ -94,13 +95,17 @@ export default function AgentProfile() {
                 <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={(e) => { const x = e.target.files?.[0]; e.target.value = ''; if (x) void uploadPhoto(x); }} />
               </label>
               <p className="mt-3 text-lg font-bold">{data.name}</p>
-              <Badge tone={data.verificationStatus === 'approved' ? 'green' : data.verificationStatus === 'pending' ? 'amber' : 'red'}>{data.verificationStatus}</Badge>
+              <Badge tone={data.verificationStatus === 'approved' ? 'green' : data.verificationStatus === 'pending' ? 'amber' : 'red'}>{data.verificationStatus === 'approved' ? '✓ Verified' : data.verificationStatus}</Badge>
             </div>
             <div className="mt-5">
               <DL cols={1} items={[['Mobile', data.mobile], ['Email', data.email], ['Commission rate', data.commissionRatePercent != null ? `${data.commissionRatePercent}%` : 'Platform default']]} />
             </div>
             <p className="mt-4 text-xs text-slate-500">To change your mobile or email, contact support. Verification and commission are managed by admins.</p>
           </Card>
+          <RowLink href="/agent/performance" icon={<ChartColumn className="size-5" />} title="My Performance" sub="Rating, acceptance and completed jobs" />
+          <RowLink href="/agent/wallet" icon={<Wallet className="size-5" />} title="Payout & Wallet" sub="Balance and payout history" />
+          <RowLink href="/agent/notifications" icon={<Bell className="size-5" />} title="Notifications" />
+          <RowLink href="/agent/support" icon={<Headset className="size-5" />} title="Help & Support" />
           <Card title="Change password">
             <form
               className="space-y-3"

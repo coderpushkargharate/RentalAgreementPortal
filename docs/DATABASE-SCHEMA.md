@@ -119,6 +119,7 @@ Editing an approved template's body resets it to *pending legal review*. The PDF
 | `activities` | Per-enquiry timeline: actor, action, from/to status, note. `internal: true` entries are hidden from customers. |
 | `auditlogs` | Admin and security actions (login, verify agent, settings change, assign, delete …) with actor, entity, metadata and IP. |
 | `notifications` | One row per channel per message: `channel` in_app/email/sms/whatsapp; `status` queued / sent / delivered / failed / skipped; `providerMessageId`, `error`, `attempts`, `readAt`. |
+| `payouts` | Agent commission payout requests: agentId, amount, upiId, status requested / paid / rejected, reference, note. One open request per agent. |
 | `servicepricings` | code, name, description, price, priceNote, active, sortOrder. |
 | `otpcodes` | Hashed OTP codes, attempts, expiry (TTL index). |
 | `ratelimits` | Fixed-window counters (TTL index). Shared across server instances. |

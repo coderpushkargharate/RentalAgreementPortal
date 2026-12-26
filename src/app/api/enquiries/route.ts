@@ -4,11 +4,12 @@ import { route, ok, parseJson, parseQuery, clientIp, forbidden } from '@/lib/htt
 import { requireUser } from '@/lib/auth/guard';
 import { hasPermission } from '@/lib/auth/permissions';
 import { EnquiryCreateSchema, escapeRegex, normalizeMobile } from '@/lib/validation';
+import { agentNames } from '@/lib/agents';
 import { rateLimit } from '@/lib/rate-limit';
 import { createEnquiry } from '@/lib/enquiry/service';
 import { listRow } from '@/lib/enquiry/views';
 import { lazySweep } from '@/lib/assignment/engine';
-import { ENQUIRY_STATUSES } from '@/lib/constants';
+import { BACK_OFFICE_STATUSES, ENQUIRY_STATUSES } from '@/lib/constants';
 import { Enquiry } from '@/models/Enquiry';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,7 @@ export const POST = route(async (req) => {
 const ListQ = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.enum(ENQUIRY_STATUSES).optional(),
-  statusGroup: z.enum(['open', 'active', 'closed']).optional(),
+  statusGroup: z.enum(['open', 'active', 'closed', 'back_office']).optional(),
   city: z.string().trim().max(100).optional(),
   area: z.string().trim().max(100).optional(),
   pinCode: z.string().regex(/^\d{6}$/).optional(),
@@ -42,6 +43,7 @@ const GROUPS = {
   open: ['pending_assignment', 'offered', 'manual_queue'],
   active: ['accepted', 'on_the_way', 'arrived', 'in_progress', 'agreement_prepared', 'signed'],
   closed: ['completed', 'cancelled'],
+  back_office: BACK_OFFICE_STATUSES,
 };
 
 // Role-aware listing: customers see their own, agents their assigned, admins all (with filters).
@@ -59,6 +61,8 @@ export const GET = route(async (req) => {
   }
   if (q.status) filter.status = q.status;
   else if (q.statusGroup) filter.status = { $in: GROUPS[q.statusGroup] };
+  // Signed / completed work whose challan + registered agreement still has to be sent.
+  if (q.statusGroup === 'back_office' && !q.status) filter['delivery.sentAt'] = null;
   if (q.city) filter['property.city'] = new RegExp(`^${escapeRegex(q.city)}`, 'i');
   if (q.area) filter['property.area'] = new RegExp(escapeRegex(q.area), 'i');
   if (q.pinCode) filter['property.pinCode'] = q.pinCode;
@@ -77,5 +81,6 @@ export const GET = route(async (req) => {
     Enquiry.find(filter).sort({ createdAt: -1 }).skip((q.page - 1) * q.pageSize).limit(q.pageSize).lean(),
     Enquiry.countDocuments(filter),
   ]);
-  return ok({ items: items.map(listRow), total, page: q.page, pageSize: q.pageSize });
+  const names = actor.role === 'admin' ? await agentNames(items.map((e) => e.assignedAgentId)) : null;
+  return ok({ items: items.map((e) => (names ? { ...listRow(e), agentName: names.get(String(e.assignedAgentId)) || null } : listRow(e))), total, page: q.page, pageSize: q.pageSize });
 });

@@ -92,7 +92,7 @@ It runs from:
 ### Manual queue and admin control
 
 Admin → Enquiries → *Manual queue* filter, then open the enquiry:
-- **Nearby agents** lists the agents within a selectable radius with distance, ETA, availability, area match and active jobs. **Assign** is enabled only for approved, available agents; the server enforces the same rule.
+- **Assign agent** lists every approved or pending agent with distance and availability, nearest first, and can be searched by name. Any approved agent can be assigned, also when far away or offline. A pending agent needs **Approve & assign** (permission `agents.manage`).
 - **Reassign** replaces the current agent. The previous agent is notified and loses access. A reason is required.
 - **Restart auto-assign** clears the exclusions and runs a fresh round.
 - **Cancel** requires a reason; the customer and the assigned agent are notified.
@@ -101,11 +101,16 @@ Admin → Enquiries → *Manual queue* filter, then open the enquiry:
 
 An assigned agent may *release* a job before the visit starts (accepted / on the way), giving a reason. The agent is then excluded and the enquiry goes back to auto-assignment, or to the manual queue when auto-assign is off.
 
+## Customer's choice
+
+The customer can choose an approved, available agent within 50 km while booking, or later from the booking page until someone accepts. That agent is offered the job alone. If they decline or do not answer in time, the normal rounds continue.
+
 ## Privacy during assignment
 
 | Viewer | Sees |
 |---|---|
 | Offered agent (not yet accepted) | Enquiry id, area / city / PIN, property type, an **approximate** location (rounded, shown as a circle), distance / ETA, rent, duration, visit slot, services. **Not** the exact address, customer name, mobile, instructions or documents. |
+| Agent chosen by the customer (not yet accepted) | Also the customer's name, mobile, exact address, map and instructions. **Not** documents. Access ends if they decline or the offer expires. |
 | Assigned agent | Full details needed for the visit, plus documents. |
 | Customer | Agent name, photo and verified badge after acceptance. The agent's mobile follows `privacy.agentMobileVisibility` (`after_accept` / `on_the_way` / `hidden`). The live location appears only while the agent is sharing. |
 | Other agents / customers | Nothing (`404`). |
@@ -113,6 +118,9 @@ An assigned agent may *release* a job before the visit starts (accepted / on the
 ## Live location (consent-based)
 
 - Tracking is **off** by default. It can only be started by the assigned agent, for an enquiry in `on_the_way`, `arrived` or `in_progress`.
+- Accepting an offer starts sharing (the offer says so, and the browser asks for permission; refusing turns it off). For jobs assigned by an admin, tapping **I'm on the way** starts it if the box *Share my live location* is ticked (it is by default; the agent can untick it, and the browser asks for permission).
+- The customer sees the distance, the approximate time and the live map at the top of the booking page. After 2 minutes without an update it says so. The agent's page must stay open.
+- Maps use Google. When Google has no key or refuses it (quota, billing), all maps switch to OpenStreetMap (`src/components/maps/OsmMap.tsx`).
 - Updates are refused unless tracking is active, and are rate-limited (`privacy.trackingMinIntervalSeconds`).
 - Only the latest point is stored. There is no location history.
 - Tracking stops — and the stored point is cleared — when:

@@ -9,17 +9,14 @@ export const metadata: Metadata = { title: 'Sign in' };
 export default function LoginPage() {
   return (
     <AuthCard
-      title="Welcome back"
+      portal="customer"
+      title="Customer sign in"
       subtitle="Sign in to track your agreement enquiries."
       footer={
         <>
           New here?{' '}
           <Link href="/register" className="font-semibold text-brand-700 hover:underline">
             Create an account
-          </Link>
-          <span className="mx-2">·</span>
-          <Link href="/agent/login" className="hover:underline">
-            Agent sign in
           </Link>
         </>
       }

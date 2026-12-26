@@ -1,16 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { BadgeCheck, BellRing, Briefcase, CalendarCheck, ChevronRight, CircleCheck, Hourglass, IndianRupee, Radio, ShieldAlert, XCircle } from 'lucide-react';
+import { BellRing, Briefcase, CalendarCheck, ChartColumn, ChevronRight, FileCheck2, Headset, Hourglass, IndianRupee, ShieldAlert, Wallet } from 'lucide-react';
 import { api } from '@/lib/client/api';
 import { useApi } from '@/lib/client/hooks';
 import { VISIT_SLOT_LABELS } from '@/lib/constants';
 import { date, inr } from '@/lib/format';
 import { OfferCard, type Offer } from '@/components/agent/OfferCard';
-import { Badge, Card, EmptyState, ErrorState, Notice, PageSkeleton, StatCard, StatusBadge, cx, useAction } from '@/components/ui';
+import type { AgentStats } from '@/components/agent/parts';
+import { Avatar, Badge, Card, EmptyState, ErrorState, Notice, PageSkeleton, StatusBadge, cx, useAction } from '@/components/ui';
 
-type Assigned = { id: string; enquiryId: string; status: string; customerName: string; area?: string; city: string; pinCode: string; propertyType: string; visitDate: string; visitSlot: 'morning' | 'afternoon' | 'evening'; trackingActive: boolean };
+type Assigned = { id: string; enquiryId: string; status: string; customerName: string; area?: string; city: string; pinCode: string; propertyType: string; visitDate: string; visitSlot: 'morning' | 'afternoon' | 'evening'; documentsReady: boolean };
 type Dash = {
+  name?: string;
+  photoUrl?: string | null;
   verificationStatus: 'pending' | 'approved' | 'rejected' | 'suspended';
   verificationNote?: string;
   availability: 'available' | 'busy' | 'offline';
@@ -20,13 +23,15 @@ type Dash = {
 } | null;
 
 const AVAIL = [
-  { key: 'available', label: 'Available', cls: 'bg-emerald-600 text-white' },
-  { key: 'busy', label: 'Busy', cls: 'bg-amber-500 text-white' },
+  { key: 'available', label: 'Online', cls: 'bg-emerald-700 text-white' },
+  { key: 'busy', label: 'Busy', cls: 'bg-amber-700 text-white' },
   { key: 'offline', label: 'Offline', cls: 'bg-slate-700 text-white' },
 ] as const;
 
 export default function AgentHome() {
   const { data, error, loading, reload } = useApi<Dash>('/api/agent/dashboard', { pollMs: 15_000 });
+  const approved = data?.verificationStatus === 'approved';
+  const stats = useApi<AgentStats>(approved ? '/api/agent/performance' : null, { pollMs: 60_000 });
   const { busy, run } = useAction();
 
   if (loading && !data) return <PageSkeleton />;
@@ -54,95 +59,109 @@ export default function AgentHome() {
 
   const s = data.stats!;
   const active = (data.assigned || []).filter((a) => !['completed', 'cancelled'].includes(a.status));
+  const deliveries = (data.assigned || []).filter((a) => a.documentsReady);
+  const today = stats.data?.earnings.today;
+  const tiles = [
+    { href: '/agent/requests', value: s.newOffers, label: 'New Jobs' },
+    { href: '/agent/enquiries', value: s.accepted, label: 'Ongoing' },
+    { href: '/agent/enquiries?group=closed', value: s.completed, label: 'Completed' },
+  ];
+  const menu = [
+    { href: '/agent/enquiries', label: 'My Jobs', icon: Briefcase },
+    { href: '/agent/earnings', label: 'Earnings', icon: IndianRupee },
+    { href: '/agent/schedule', label: 'Schedule', icon: CalendarCheck },
+    { href: '/agent/performance', label: 'Performance', icon: ChartColumn },
+    { href: '/agent/support', label: 'Support', icon: Headset },
+    { href: '/agent/wallet', label: 'Payout', icon: Wallet },
+  ];
 
   return (
     <div className="space-y-5">
-      {/* Availability */}
-      <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <BadgeCheck className="size-6 text-brand-600" />
-          <div>
-            <p className="font-semibold">Your status</p>
-            <p className="text-xs text-slate-500">Only “Available” agents receive new enquiries.</p>
-          </div>
+      <div className="flex items-center gap-3">
+        <Avatar name={data.name || 'Agent'} src={data.photoUrl} className="size-14 text-base" />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-xl font-bold">Hello, {data.name?.split(' ')[0]}! 👋</h1>
+          <p className="text-sm text-slate-600">Service Partner</p>
         </div>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1" role="radiogroup" aria-label="Availability">
-          {AVAIL.map((a) => (
-            <button
-              key={a.key}
-              role="radio"
-              aria-checked={data.availability === a.key}
-              disabled={busy === 'avail'}
-              onClick={() => run('avail', () => api('/api/agent/me', { method: 'PATCH', body: { availability: a.key } }).then(reload), `You are now ${a.label.toLowerCase()}`)}
-              className={cx('rounded-lg px-3 py-2 text-sm font-semibold transition', data.availability === a.key ? a.cls : 'text-slate-600 hover:bg-white')}
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <select
+          aria-label="Your availability"
+          value={data.availability}
+          disabled={busy === 'avail'}
+          onChange={(e) => {
+            const v = e.target.value;
+            void run('avail', () => api('/api/agent/me', { method: 'PATCH', body: { availability: v } }).then(reload), `You are now ${AVAIL.find((a) => a.key === v)!.label.toLowerCase()}`);
+          }}
+          className={cx('rounded-full px-3 py-2 text-sm font-semibold', AVAIL.find((a) => a.key === data.availability)!.cls)}
+        >
+          {AVAIL.map((a) => <option key={a.key} value={a.key} className="bg-white text-slate-900">{a.label}</option>)}
+        </select>
       </div>
 
-      {/* Offers */}
+      <div className="grid grid-cols-3 gap-2.5">
+        {tiles.map((t) => (
+          <Link key={t.label} href={t.href} className="rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-2 py-4 text-center text-white hover:to-brand-700">
+            <span className="block font-display text-2xl font-extrabold tabular-nums">{String(t.value).padStart(2, '0')}</span>
+            <span className="text-sm font-medium">{t.label}</span>
+          </Link>
+        ))}
+      </div>
+
+      <Link href="/agent/earnings" className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <span>
+          <span className="block font-semibold text-slate-900">Today&apos;s Earnings</span>
+          <span className="block font-display text-3xl font-extrabold text-emerald-700">{today ? inr(today.amount) : '—'}</span>
+          <span className="text-sm text-slate-700">{today?.completed ?? 0} job{today?.completed === 1 ? '' : 's'} completed today</span>
+        </span>
+        <Wallet className="size-10 text-emerald-700" />
+      </Link>
+
+      {deliveries.map((d) => (
+        <Link key={d.id} href={`/agent/enquiries/${d.id}`} className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm hover:bg-brand-100">
+          <FileCheck2 className="size-6 shrink-0 text-brand-700" />
+          <span className="flex-1"><strong>{d.enquiryId}</strong> – registered documents ready to deliver</span>
+          <ChevronRight className="size-5 text-slate-500" />
+        </Link>
+      ))}
+
+      <div className="grid grid-cols-3 gap-2.5">
+        {menu.map((m) => (
+          <Link key={m.href} href={m.href} className="card flex flex-col items-center gap-2 px-2 py-4 text-sm font-semibold text-slate-900 hover:bg-brand-50">
+            <m.icon className="size-6 text-brand-600" /> {m.label}
+          </Link>
+        ))}
+      </div>
+
       <section aria-labelledby="offers-h">
-        <h2 id="offers-h" className="mb-3 flex items-center gap-2 text-lg font-bold">
-          <BellRing className="size-5 text-accent-500" /> New enquiries
-          {data.offers!.length > 0 && <Badge tone="amber">{data.offers!.length}</Badge>}
-        </h2>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 id="offers-h" className="flex items-center gap-2 text-lg font-bold">New Job Requests {s.newOffers > 0 && <Badge tone="amber">{s.newOffers}</Badge>}</h2>
+          {s.newOffers > 2 && <Link href="/agent/requests" className="text-sm font-semibold text-brand-700 hover:underline">View all</Link>}
+        </div>
         {data.offers!.length ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            {data.offers!.map((o) => (
-              <OfferCard key={o.id} offer={o} onChange={reload} />
-            ))}
-          </div>
+          <div className="space-y-3">{data.offers!.slice(0, 2).map((o) => <OfferCard key={o.id} offer={o} onChange={reload} />)}</div>
         ) : (
           <div className="card">
-            <EmptyState
-              title="No new enquiries right now"
-              body={data.availability === 'available' ? 'Keep this page open — new nearby enquiries appear here automatically.' : 'Switch to “Available” to start receiving enquiries.'}
-              icon={<BellRing className="size-6" />}
-            />
+            <EmptyState title="No new jobs right now" body={data.availability === 'available' ? 'New nearby jobs appear here automatically.' : 'Go online to start receiving jobs.'} icon={<BellRing className="size-6" />} />
           </div>
         )}
       </section>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Today's visits" value={s.todayVisits} icon={<CalendarCheck className="size-5" />} />
-        <StatCard label="In progress" value={s.accepted} icon={<Briefcase className="size-5" />} tone="violet" />
-        <StatCard label="Completed" value={s.completed} icon={<CircleCheck className="size-5" />} tone="green" />
-        <StatCard label="Earnings" value={inr(s.earnings)} icon={<IndianRupee className="size-5" />} tone="amber" hint="Commission on completed jobs" />
-      </div>
-      <p className="-mt-2 text-xs text-slate-400">
-        Total assigned {s.totalAssigned} · Cancelled {s.cancelled} <XCircle className="inline size-3" />
-      </p>
-
-      {/* Active jobs */}
-      <Card title="Active jobs" action={<Link href="/agent/enquiries" className="text-sm font-semibold text-brand-700 hover:underline">All jobs</Link>} padded={false}>
+      <Card title="Ongoing jobs" action={<Link href="/agent/enquiries" className="text-sm font-semibold text-brand-700 hover:underline">All jobs</Link>} padded={false}>
         {active.length ? (
           <ul className="divide-y divide-slate-100">
-            {active.map((a) => (
+            {active.slice(0, 5).map((a) => (
               <li key={a.id}>
-                <Link href={`/agent/enquiries/${a.id}`} className="flex items-center gap-3 px-5 py-4 hover:bg-slate-50">
+                <Link href={`/agent/enquiries/${a.id}`} className="flex items-center gap-3 px-4 py-3.5 hover:bg-slate-50">
                   <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-2 font-semibold">
-                      {a.enquiryId} <StatusBadge status={a.status} />
-                      {a.trackingActive && (
-                        <Badge tone="blue">
-                          <Radio className="size-3" /> Sharing
-                        </Badge>
-                      )}
-                    </p>
-                    <p className="mt-1 truncate text-sm text-slate-500">
-                      {a.customerName} · {[a.area, a.city].filter(Boolean).join(', ')} · {date(a.visitDate)} {VISIT_SLOT_LABELS[a.visitSlot]}
-                    </p>
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">{a.enquiryId} <StatusBadge status={a.status} /></p>
+                    <p className="mt-1 truncate text-sm text-slate-600">{a.customerName} · {a.area || a.city} · {date(a.visitDate)}, {VISIT_SLOT_LABELS[a.visitSlot]}</p>
                   </div>
-                  <ChevronRight className="size-5 shrink-0 text-slate-300" />
+                  <ChevronRight className="size-5 shrink-0 text-slate-500" />
                 </Link>
               </li>
             ))}
           </ul>
         ) : (
-          <EmptyState title="No active jobs" body="Accepted enquiries appear here." />
+          <EmptyState title="No ongoing jobs" body="Jobs you accept appear here." />
         )}
       </Card>
     </div>

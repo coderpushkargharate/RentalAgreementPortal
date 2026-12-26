@@ -89,7 +89,13 @@ describe('agreement rendering', () => {
     expect(numberToWordsIndian(10_250_000)).toBe('One Crore Two Lakh Fifty Thousand');
   });
   it('computes the end date of an 11-month agreement', () => {
-    expect(endDate(new Date('2027-01-01T00:00:00Z'), 11)!.toISOString().slice(0, 10)).toBe('2027-11-30');
+    const end = (s: string, m: number) => endDate(new Date(`${s}T00:00:00Z`), m)!.toISOString().slice(0, 10);
+    expect(end('2027-01-01', 11)).toBe('2027-11-30');
+    // Month-end starts never spill into the following month.
+    expect(end('2026-03-31', 11)).toBe('2027-02-28');
+    expect(end('2026-08-31', 6)).toBe('2027-02-28');
+    expect(end('2027-03-31', 11)).toBe('2028-02-29');
+    expect(end('2026-02-28', 12)).toBe('2027-02-27');
   });
   it('fills placeholders and reports unfilled ones', () => {
     const v = placeholderValues({ ownerName: 'Ramesh', monthlyRent: 18000 }, { enquiryId: 'RA1' });
@@ -105,7 +111,7 @@ describe('agreement rendering', () => {
       title: 'Leave and License Agreement',
       text: '## Parties\n\nThis agreement is made between A and B.\n\n' + 'Long clause text. '.repeat(400),
       enquiryId: 'RA261218-0001',
-      brandName: 'RentSetu',
+      brandName: 'Legalwing',
       templateName: 'Test',
       templateVersion: 1,
       pendingLegalReview: true,

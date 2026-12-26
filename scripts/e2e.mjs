@@ -138,7 +138,7 @@ try {
   await step('home page renders and sends security headers', async () => {
     const r = await fetch(`${BASE}/`);
     const html = await r.text();
-    assert(r.status === 200 && html.includes('RentSetu'), `status ${r.status}`);
+    assert(r.status === 200 && html.includes('Legalwing'), `status ${r.status}`);
     assert(r.headers.get('x-frame-options') === 'DENY', 'missing X-Frame-Options');
     assert((r.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'") || (r.headers.get('content-security-policy') || '').includes('default-src'), 'missing CSP');
     assert(r.headers.get('x-content-type-options') === 'nosniff', 'missing nosniff');
@@ -268,6 +268,11 @@ try {
     enquiryId = r.data.id;
     assert(r.data.status === 'offered', `status ${r.data.status}`);
   });
+  await step('the offer notification shows the visit date in India time', async () => {
+    const n = await agent.get('/api/notifications?limit=20');
+    const want = new Date(tomorrow).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+    assert(n.data.items.some((x) => x.body.includes(`Visit ${want}`)), JSON.stringify(n.data.items[0]));
+  });
   await step('offered agent sees limited details only (no address, mobile or instructions)', async () => {
     const d = await agent.get('/api/agent/dashboard');
     assert(d.data.offers.some((o) => o.id === enquiryId), 'offer missing on dashboard');
@@ -392,10 +397,90 @@ try {
     assert(e.data.feedback.rating === 4, `rating ${e.data.feedback.rating}`);
   });
 
+  console.log('\nBack office: challan → agent app → customer');
+  const upload = (c, kind) => {
+    const f = new FormData();
+    f.set('kind', kind);
+    f.set('file', pdfBlob(), `${kind}.pdf`);
+    return c.form(`/api/enquiries/${enquiryId}/documents`, f);
+  };
+  const deliver = (c, action) => c.post(`/api/enquiries/${enquiryId}/delivery`, { action });
+  await step('only admins upload challan / registered agreement; hidden until sent', async () => {
+    assert((await upload(agent, 'government_challan')).status === 403, 'agent upload');
+    const up = await upload(admin, 'government_challan');
+    assert(up.status === 201, `admin upload ${up.status}`);
+    assert((await deliver(admin, 'send')).status === 409, 'send needs both documents');
+    assert((await upload(admin, 'registered_agreement')).status === 201, 'registered upload');
+    assert((await agent.get(`/api/documents/${up.data.id}`)).status === 404, 'agent sees unsent file');
+    const v = await agent.get(`/api/enquiries/${enquiryId}`);
+    assert(!v.data.documents.some((d) => d.kind === 'government_challan'), 'unsent file listed');
+    assert((await deliver(agent, 'send')).status === 403, 'agent cannot send');
+  });
+  await step('admin sends; agent acknowledges, delivers in order; customer gets copies', async () => {
+    assert((await deliver(admin, 'send')).status === 200, 'send');
+    assert((await deliver(admin, 'send')).status === 409, 'double send');
+    assert((await upload(admin, 'government_challan')).status === 409, 'replace after send');
+    assert((await deliver(agent, 'delivered')).status === 409, 'skipping steps');
+    for (const a of ['acknowledge', 'out_for_delivery', 'delivered']) assert((await deliver(agent, a)).status === 200, a);
+    const c = await cust.get(`/api/enquiries/${enquiryId}`);
+    assert(c.data.delivery.deliveredAt && c.data.documents.some((d) => d.kind === 'registered_agreement'), 'customer copy');
+  });
+  await step('fee corrected after completion updates the commission', async () => {
+    const read = async () => (await agent.get(`/api/enquiries/${enquiryId}`)).data.commission;
+    const before = await read();
+    assert((await admin.post(`/api/enquiries/${enquiryId}/payment`, { status: 'paid', amount: 500 })).status === 200, 'pay 500');
+    assert((await read()).amount === Math.round((500 * before.ratePercent) / 100), JSON.stringify(await read()));
+    assert((await admin.post(`/api/enquiries/${enquiryId}/payment`, { status: 'paid', amount: 999, method: 'upi' })).status === 200, 'pay 999');
+    assert((await read()).amount === before.amount, 'restored');
+  });
+  await step('payout: agent requests once, admin records it', async () => {
+    const r = await agent.post('/api/agent/payouts', { upiId: 'e2e@bank' });
+    assert(r.status === 201 && r.data.amount > 0, `${r.status} ${JSON.stringify(r.json)}`);
+    assert((await agent.post('/api/agent/payouts', { upiId: 'e2e@bank' })).status === 409, 'second request');
+    assert((await agent.patch(`/api/admin/payouts/${r.data.id}`, { status: 'paid', reference: 'UPI1' })).status === 403, 'agent cannot approve');
+    assert((await admin.patch(`/api/admin/payouts/${r.data.id}`, { status: 'paid', reference: 'UPI1' })).status === 200, 'paid');
+    const b = await agent.get('/api/agent/payouts');
+    assert(b.data.balance.available === 0 && b.data.balance.paid === r.data.amount, JSON.stringify(b.data.balance));
+  });
+  await step('admin books for a new customer, who can sign in with the temporary password', async () => {
+    const body = {
+      idempotencyKey: `adm-${Date.now()}-abcdef`, customerMobile: '9888888888', customerName: 'Walk In', customerRole: 'tenant',
+      property: { address: 'Shop 1, Test Road', area: 'Far', city: 'Nagpur', pinCode: '440001', type: '1bhk', lat: 21.1458, lng: 79.0882, locationSource: 'map' },
+      owner: {}, tenant: {}, terms: { durationMonths: 11, monthlyRent: 9000, securityDeposit: 0, startDate: tomorrow }, preferredVisit: { date: tomorrow, slot: 'evening' },
+    };
+    assert((await agent.post('/api/admin/bookings', body)).status === 403, 'agent');
+    // A failed booking must not leave an account behind: the retry still returns the password.
+    assert((await admin.post('/api/admin/bookings', { ...body, requiredServices: ['no_such_service'] })).status === 400, 'unknown service');
+    const r = await admin.post('/api/admin/bookings', body);
+    assert(r.status === 201 && r.data.newCustomer?.password, `${r.status} ${JSON.stringify(r.json)}`);
+    const c = client();
+    assert((await c.post('/api/auth/login', { portal: 'customer', identifier: '9888888888', password: r.data.newCustomer.password })).status === 200, 'login');
+    assert((await c.get(`/api/enquiries/${r.data.id}`)).status === 200, 'own booking');
+  });
+  await step('admin sees every agent by name; customers see public facts only', async () => {
+    const l = await cust.get('/api/enquiries');
+    const all = await admin.get(`/api/enquiries/${l.data.items[0].id}/nearby-agents?all=1`);
+    assert(all.status === 200 && all.data.some((a) => a.verificationStatus === 'pending') && all.data.every((a) => a.name), JSON.stringify(all.json).slice(0, 300));
+    const near = await cust.get('/api/agents/nearby?lat=18.5074&lng=73.8077&pinCode=411038');
+    assert(near.status === 200 && near.data.length > 0, `${near.status}`);
+    assert(!/mobile|email|location/.test(JSON.stringify(near.data)), 'private fields');
+    assert((await agent.get('/api/agents/nearby?lat=18.5&lng=73.8')).status === 403, 'agents may not list agents');
+    assert((await cust.get(`/api/enquiries/${l.data.items[0].id}/nearby-agents?all=1`)).status === 403, 'customer cannot use the admin list');
+  });
+  await step('renewals, payments, areas and agent performance APIs respond', async () => {
+    const w = await admin.get('/api/admin/renewals?window=30');
+    assert(w.status === 200 && w.data.counts.in30 === 0, `renewals ${w.status} ${JSON.stringify(w.json)}`);
+    const p = await admin.get('/api/admin/payments');
+    assert(p.status === 200 && p.data.totals.paid.amount === 999, `payments ${JSON.stringify(p.data?.totals)}`);
+    assert((await admin.get('/api/admin/areas')).data.items.some((z) => z.pinCode === '411038' && z.agents === 1), 'areas');
+    const a = await agent.get('/api/agent/performance');
+    assert(a.data.earnings.today.completed === 1 && a.data.performance.all.rating === 4, JSON.stringify(a.data));
+  });
+
   console.log('\nAdmin views');
   await step('dashboard, reports and agent performance reflect the job', async () => {
     const d = await admin.get('/api/admin/dashboard');
-    assert(d.data.stats.completed === 1 && d.data.stats.revenue === 999, JSON.stringify(d.data.stats));
+    assert(d.data.stats.completed === 1 && d.data.stats.revenue === 999 && d.data.stats.awaitingBackOffice === 0, JSON.stringify(d.data.stats));
     const a = await admin.get(`/api/admin/agents/${agentProfileId}`);
     assert(a.data.performance.completed === 1 && a.data.performance.commission > 0, JSON.stringify(a.data.performance));
     assert(a.data.live === null, 'live location must be hidden after completion');
@@ -432,8 +517,8 @@ try {
     const pages = [
       [anon, ['/', '/login', '/register', '/enquiry/new', '/agent/login', '/agent/register', '/admin/login']],
       [cust, ['/account', '/account/profile', `/account/enquiries/${enquiryId}`]],
-      [agent, ['/agent', '/agent/enquiries', `/agent/enquiries/${enquiryId}`, '/agent/profile']],
-      [admin, ['/admin', '/admin/enquiries', `/admin/enquiries/${enquiryId}`, '/admin/agents', `/admin/agents/${agentProfileId}`, '/admin/agents/new', '/admin/customers', '/admin/pricing', '/admin/templates', '/admin/documents', '/admin/notifications', '/admin/reports', '/admin/users', '/admin/content', '/admin/settings', '/admin/audit']],
+      [agent, ['/agent', '/agent/enquiries', `/agent/enquiries/${enquiryId}`, '/agent/profile', '/agent/requests', '/agent/schedule', '/agent/map', '/agent/earnings', '/agent/performance', '/agent/wallet', '/agent/notifications', '/agent/support']],
+      [admin, ['/admin', '/admin/enquiries', '/admin/enquiries/new', '/admin/payments', '/admin/renewals', '/admin/areas', `/admin/enquiries/${enquiryId}`, '/admin/agents', `/admin/agents/${agentProfileId}`, '/admin/agents/new', '/admin/customers', '/admin/pricing', '/admin/templates', '/admin/documents', '/admin/notifications', '/admin/reports', '/admin/users', '/admin/content', '/admin/settings', '/admin/audit']],
     ];
     const bad = [];
     for (const [c, list] of pages) {

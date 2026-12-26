@@ -77,8 +77,9 @@ All endpoints are Next.js route handlers under `src/app/api/`.
 | POST | `/{id}/release` | assigned agent, before arrival | `{reason}` → back to assignment |
 | POST | `/{id}/status` | assigned agent / admin (`enquiries.manage`) | Agent: `{status}`, allowed next step only. Admin: `{status, note}`, any valid transition, but document-backed statuses still need their document. |
 | POST | `/{id}/cancel` | owning customer (before the visit starts) / admin | `{reason}`. Stops tracking and notifies the parties. |
-| POST | `/{id}/assign` | admin `enquiries.manage` | `{agentId, note?}` assigns or reassigns, approved and available agents only; `{restart: true}` re-runs auto-assignment |
-| GET | `/{id}/nearby-agents?radiusKm=` | admin `enquiries.view` | Candidates with distance, ETA, area match, availability and active jobs |
+| POST | `/{id}/assign` | admin `enquiries.manage` | `{agentId, note?}` assigns or reassigns, any approved agent (offline ones too); `{restart: true}` re-runs auto-assignment |
+| POST | `/{id}/choose-agent` | customer (owner) | `{agentId}` asks this agent first, while nobody has accepted yet. `GET /api/agents/nearby?lat=&lng=` lists the choices without contact details |
+| GET | `/{id}/nearby-agents?radiusKm=&all=1` | admin `enquiries.view` | Candidates with distance, ETA, area match, availability and active jobs |
 | POST | `/{id}/tracking` | assigned agent | `{action: start\|stop}` or `{action: update, lat, lng, accuracy?}`. Update only while consented tracking is active and the status is on_the_way / arrived / in_progress. |
 | GET | `/{id}/route-info` | customer / assigned agent / admin | Driving ETA, distance and polyline from the agent's live point (Routes API, or a labelled estimate); 30/min |
 | POST | `/{id}/feedback` | customer / assigned agent, once signed or completed | `{rating 1–5, comment?}`. The customer rates once; the agent may record feedback only if none exists. |
@@ -133,3 +134,16 @@ All endpoints below require an admin with the listed permission.
 | GET, PUT | `/api/admin/content` | content.manage — homepage text, FAQ, support contacts |
 | GET, PUT | `/api/admin/settings` | settings.manage — assignment, privacy, commission, channels, OTP, uploads |
 | GET | `/api/admin/audit` | audit.view |
+| POST | `/api/admin/bookings` | enquiries.manage — book for a customer by mobile; returns a one-time temporary password if the account is new |
+| GET | `/api/admin/payments?status=&page=` | recorded customer payments and totals |
+| GET, PATCH | `/api/admin/payouts`, `/api/admin/payouts/{id}` | agents.manage — `{status: paid, reference}` or `{status: rejected, note}`. Records a payout; no money is moved. |
+| GET, POST | `/api/admin/renewals?window=7\|15\|30\|90\|expired`, `/api/admin/renewals/{id}/remind` | expiring agreements / send reminder |
+| GET | `/api/admin/areas` | bookings and agent coverage by PIN code |
+
+## Back office and agent app
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/enquiries/{id}/delivery` | `{action}`: admin `send`; assigned agent `acknowledge` → `out_for_delivery` → `delivered`, in order. `send` needs both `government_challan` and `registered_agreement`, which only admins can upload and nobody else sees until sent. |
+| GET, POST | `/api/agent/payouts` | balance and history / request the available commission `{upiId}` (one open request at a time) |
+| GET | `/api/agent/performance` | earnings and quality figures |

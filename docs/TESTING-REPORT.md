@@ -10,9 +10,9 @@
 |---|---|---|
 | TypeScript (strict) | `npm run typecheck` | ✅ 0 errors |
 | ESLint (Next + React Compiler hooks rules + a11y) | `npm run lint` | ✅ 0 errors, 0 warnings |
-| Unit + integration tests | `npm test` | ✅ **40 / 40** passed (3 files) |
+| Unit + integration tests | `npm test` | ✅ **44 / 44** passed (3 files) |
 | Production build | `npm run build` | ✅ compiled; 63 API routes + all pages; no tracing warnings |
-| HTTP end-to-end against `next start` | `npm run test:e2e` | ✅ **44 / 44** passed |
+| HTTP end-to-end against `next start` | `npm run test:e2e` | ✅ **52 / 52** passed |
 | Dependency audit | `npm audit --omit=dev` | ✅ 0 vulnerabilities |
 | Seed scripts | in-memory DB smoke run | ✅ idempotent; weak admin password refused; demo seeding refused with `NODE_ENV=production`; `--clear` removes only demo records; indexes synced for 15 collections |
 | Local dev mode | `npm run dev:memory` | ✅ boots, `/api/health` → db up, home renders |
@@ -35,7 +35,7 @@
 
 ## Integration tests (service layer + real DB)
 
-**`tests/assignment.test.ts`** (11):
+**`tests/assignment.test.ts`** (14):
 - readable unique enquiry ids, and prices snapshotted from the catalogue;
 - idempotent double submit;
 - only approved, available, active agents within the radius are offered, nearest first;
@@ -48,14 +48,14 @@
 - manual assignment refuses unapproved or unavailable agents, and handles reassignment;
 - agent release re-enters assignment without that agent.
 
-**`tests/workflow.test.ts`** (6):
+**`tests/workflow.test.ts`** (7):
 - the full enquiry → accept → visit → agreement → signed → completed flow, with the privacy view checked at each stage;
 - disguised and oversize uploads rejected;
 - early customer cancel; concurrent status changes cannot both win;
 - **external notifications are never recorded as sent without provider confirmation**;
 - an admin cannot set prepared / signed / completed without the document.
 
-## End-to-end HTTP tests (`scripts/e2e.mjs`, 44)
+## End-to-end HTTP tests (`scripts/e2e.mjs`, 52)
 
 These run against the production build, with a throwaway database and random test credentials.
 

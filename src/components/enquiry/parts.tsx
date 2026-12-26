@@ -66,6 +66,12 @@ const ACTION_LABELS: Record<string, string> = {
   tracking_off: 'Live location sharing stopped',
   payment: 'Payment updated',
   feedback: 'Feedback received',
+  agent_requested: 'Customer chose an agent',
+  booked_by_admin: 'Booked by our team',
+  delivery_sent: 'Registered documents sent to agent',
+  delivery_acknowledged: 'Agent received the registered documents',
+  delivery_out: 'Registered documents out for delivery',
+  delivery_done: 'Registered documents delivered to customer',
 };
 
 export function Timeline({ items }: { items: ActivityItem[] }) {
@@ -234,6 +240,7 @@ export function TrackingPanel({
   directionsUrl,
   showRoute,
   pollKey,
+  hideSummary,
 }: {
   enquiryId: string;
   property: LatLng | null;
@@ -244,6 +251,8 @@ export function TrackingPanel({
   directionsUrl?: string | null;
   showRoute: boolean;
   pollKey?: unknown;
+  /** The page already shows distance and freshness above the map. */
+  hideSummary?: boolean;
 }) {
   const [route, setRoute] = useState<RouteInfo>(null);
   useEffect(() => {
@@ -269,7 +278,7 @@ export function TrackingPanel({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      {!hideSummary && <div className="flex flex-wrap items-center gap-2">
         {trackingActive ? (
           <Badge tone="blue">
             <Radio className="size-3 animate-pulse" /> Live · updated {relative(updatedAt)}
@@ -289,9 +298,43 @@ export function TrackingPanel({
             Open in Google Maps <ExternalLink className="size-3.5" />
           </a>
         )}
-      </div>
+      </div>}
       <MapView className="h-72 sm:h-80" markers={markers} polyline={line} />
       <MapLegend items={[{ kind: 'property', label: 'Property' }, { kind: 'agent-live', label: 'Agent (live)' }, ...(showRoute && !live ? [{ kind: 'agent' as const, label: 'Agent base' }] : [])]} />
+    </div>
+  );
+}
+
+/** Customer's answer to "where is my agent and how far?" */
+export function AgentDistance({ name, status, eta, ageSeconds, baseKm }: { name: string; baseKm?: number | null; status: EnquiryStatus; eta: { minutes?: number; distanceKm?: number; source?: string } | null; ageSeconds: number | null }) {
+  const sharing = ageSeconds != null;
+  const stale = sharing && ageSeconds > 120;
+  const km = eta?.distanceKm;
+  if (status === 'arrived') return <p className="text-lg font-bold text-emerald-700">{name} has reached your property.</p>;
+  if (!sharing)
+    return (
+      <div>
+        {baseKm != null && status === 'accepted' && <p className="font-display text-3xl font-extrabold text-brand-700">About {baseKm} km away</p>}
+        <p className="text-lg font-bold text-slate-900">{status === 'on_the_way' ? `${name} is on the way` : `${name} has not started yet`}</p>
+        <p className="text-sm text-slate-600">{status === 'on_the_way' ? 'Live location is not being shared right now. You can call the agent to ask where they are.' : 'You will see the distance and live location here once the agent starts and shares it.'}</p>
+      </div>
+    );
+  return (
+    <div aria-live="polite">
+      {km != null ? (
+        <p className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-display text-3xl font-extrabold text-brand-700">{km < 0.1 ? 'Less than 100 m' : km < 1 ? `${Math.round(km * 1000)} m` : `${km} km`} away</span>
+          {eta?.minutes != null && !stale && <span className="font-semibold text-slate-700">about {Math.max(1, eta.minutes)} min</span>}
+        </p>
+      ) : (
+        <p className="text-lg font-bold text-slate-900">{name} is sharing live location</p>
+      )}
+      {status === 'accepted' && <p className="text-sm font-medium text-slate-700">{name} has accepted and has not started yet.</p>}
+      {status === 'on_the_way' && <p className="text-sm font-medium text-slate-700">{name} is on the way to you.</p>}
+      <p className={cx('mt-1 flex items-center gap-1.5 text-sm', stale ? 'text-amber-700' : 'text-slate-600')}>
+        <Radio className={cx('size-4', !stale && 'animate-pulse text-emerald-600')} />
+        {stale ? `Last known location, ${Math.round(ageSeconds / 60)} min ago. Waiting for a new update.` : `Live · updated ${ageSeconds < 10 ? 'just now' : `${ageSeconds} sec ago`}`}
+      </p>
     </div>
   );
 }

@@ -11,6 +11,7 @@ export default function AgentLoginPage() {
     <div className="min-h-dvh bg-gradient-to-b from-brand-50 to-slate-50">
       <AuthCard
         logo
+        portal="agent"
         title="Agent sign in"
         subtitle="Receive nearby rent agreement jobs and manage your visits."
         footer={

@@ -1,4 +1,4 @@
-# RentSetu — Rental Agreement Service Portal
+# Legalwing — Rental Agreement Service Portal
 
 A doorstep rent / leave-and-license agreement service. Customers book a visit, the **nearest verified agent** accepts it, travels to the property (with consent-based live tracking), prepares the agreement from an admin-managed template, and uploads the signed copy. Admins run everything from a role-based console.
 

@@ -28,7 +28,7 @@ export function SiteFooter({ disclaimer, supportPhone, supportEmail }: { disclai
           </ul>
         </div>
       </div>
-      <div className="border-t border-white/10 py-4 text-center text-xs text-brand-200/60">© {new Date().getFullYear()} RentSetu. All rights reserved.</div>
+      <div className="border-t border-white/10 py-4 text-center text-xs text-brand-200/60">© {new Date().getFullYear()} Legalwing. All rights reserved.</div>
     </footer>
   );
 }

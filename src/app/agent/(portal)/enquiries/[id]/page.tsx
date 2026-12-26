@@ -1,18 +1,20 @@
 'use client';
 
-import { use, useState } from 'react';
-import Link from 'next/link';
+import { use, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Car, Check, CheckCheck, ClipboardList, ExternalLink, FileSignature, IndianRupee, MapPin, Phone, PlayCircle, Undo2, X } from 'lucide-react';
+import { Car, Check, CheckCheck, FileCheck2, PackageCheck, Truck, ClipboardList, ExternalLink, FileSignature, IndianRupee, MapPin, MessageCircle, Phone, PlayCircle, Undo2, X } from 'lucide-react';
 import { api } from '@/lib/client/api';
 import { useApi } from '@/lib/client/hooks';
+import { isBackOfficeKind, type DeliveryAction } from '@/lib/constants';
 import { AGENT_STATUS_ACTIONS } from '@/lib/enquiry/status';
 import { PROPERTY_TYPE_LABELS, TRACKABLE_STATUSES, VISIT_SLOT_LABELS, type EnquiryStatus, type PropertyType } from '@/lib/constants';
 import type { LatLng } from '@/lib/geo';
 import { date, inr, titleCase } from '@/lib/format';
-import { LiveLocation } from '@/components/agent/LiveLocation';
+import { LiveLocation, shareOnOpen, type LiveLocationHandle } from '@/components/agent/LiveLocation';
 import { AgreementEditor } from '@/components/enquiry/AgreementEditor';
-import { AgreementStages, DocumentList, DocumentUpload, ProgressTracker, Timeline, TrackingPanel, type ActivityItem, type AgreementInfo, type DocItem } from '@/components/enquiry/parts';
+import { AgreementStages, DocumentList, DocumentUpload, Timeline, TrackingPanel, type ActivityItem, type AgreementInfo, type DocItem } from '@/components/enquiry/parts';
+import { DocButtons, backOfficeDocs, type Delivery } from '@/components/enquiry/delivery';
+import { ScreenHeader } from '@/components/agent/parts';
 import { MapView } from '@/components/maps/MapView';
 import { Badge, Button, Card, DL, ErrorState, Input, Modal, Notice, PageSkeleton, Select, StatusBadge, useUi, cx } from '@/components/ui';
 
@@ -23,6 +25,7 @@ type View = {
   status: EnquiryStatus;
   relation: 'assigned_agent' | 'offered_agent';
   property: { address?: string; area?: string; city: string; pinCode: string; type: PropertyType; location?: LatLng };
+  chosen?: boolean;
   approxLocation?: LatLng;
   terms: { durationMonths: number; monthlyRent: number; securityDeposit: number; startDate: string };
   preferredVisit: { date: string; slot: 'morning' | 'afternoon' | 'evening' };
@@ -43,6 +46,8 @@ type View = {
   documents?: DocItem[];
   agreement?: AgreementInfo;
   activity?: ActivityItem[];
+  delivery: Delivery;
+  timeline?: Partial<Record<'acceptedAt' | 'onTheWayAt' | 'arrivedAt' | 'startedAt' | 'preparedAt' | 'signedAt' | 'completedAt', string>>;
 };
 
 const NEXT_LABEL: Partial<Record<EnquiryStatus, { label: string; icon: typeof Car }>> = {
@@ -58,6 +63,8 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
   const { confirm, toast } = useUi();
   const { data: e, error, loading, reload } = useApi<View>(`/api/enquiries/${id}`, { pollMs: 20_000 });
   const [busy, setBusy] = useState<string | null>(null);
+  const [share, setShare] = useState(true);
+  const live = useRef<LiveLocationHandle>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [pay, setPay] = useState({ status: 'paid', amount: '', method: 'upi', reference: '' });
   const [stat, setStat] = useState<{ step: 'e_stamped' | 'registered'; reference: string } | null>(null);
@@ -84,13 +91,13 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
   if (e.relation === 'offered_agent') {
     return (
       <div className="space-y-4">
-        <Link href="/agent" className="inline-flex items-center gap-1 text-sm text-slate-500">
-          <ArrowLeft className="size-4" /> Back
-        </Link>
-        <h1 className="text-2xl font-bold">New enquiry {e.enquiryId}</h1>
+        <ScreenHeader title="Job Details" back="/agent/requests" />
+        <p className="font-display text-xl font-extrabold">{e.enquiryId}</p>
         <Card>
+          {e.chosen && <Notice tone="green" className="mb-4" title="The customer chose you">You can see their full details now. ID documents unlock after you accept.</Notice>}
           <DL
             items={[
+              ...(e.chosen ? ([['Customer', `${e.customer.name} · ${e.customer.mobile}`], ['Address', e.property.address], ...(e.instructions ? [['Instructions', e.instructions]] : [])] as [string, string][]) : []),
               ['Locality', `${[e.property.area, e.property.city].filter(Boolean).join(', ')} – ${e.property.pinCode}`],
               ['Property', PROPERTY_TYPE_LABELS[e.property.type]],
               ['Visit', `${date(e.preferredVisit.date)} · ${VISIT_SLOT_LABELS[e.preferredVisit.slot]}`],
@@ -100,11 +107,20 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
             ]}
           />
           {e.approxLocation && <MapView className="mt-4 h-56" markers={[{ id: 'a', position: e.approxLocation, kind: 'approx', title: 'Approximate area' }]} circleKm={1} zoom={13} />}
-          <p className="mt-3 text-xs text-slate-500">Exact address, customer contact and documents unlock after you accept.</p>
+          {e.chosen && e.property.location && (
+            <>
+              <MapView className="mt-4 h-64" markers={[{ id: 'p', position: e.property.location, kind: 'property', title: 'Customer location' }]} zoom={15} />
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <a href={e.directionsUrl} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100"><ExternalLink className="size-4" /> Navigate</a>
+                <a href={`tel:+91${e.customer.mobile}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100"><Phone className="size-4" /> Call customer</a>
+              </div>
+            </>
+          )}
+          <p className="mt-3 text-xs text-slate-500">{e.chosen ? '' : 'Exact address, customer contact and documents unlock after you accept. '}Accepting shares your live location with this customer. You can stop it any time.</p>
         </Card>
         <div className="grid grid-cols-2 gap-2">
           <Button
-            variant="outline"
+            variant="reject"
             size="lg"
             loading={busy === 'reject'}
             onClick={async () => {
@@ -112,9 +128,9 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
               if (r.ok) await act('reject', () => api(`/api/enquiries/${id}/reject`, { body: { reason: r.reason } }).then(() => router.push('/agent')), 'Offer declined');
             }}
           >
-            <X className="size-4" /> Decline
+            <X className="size-4" /> Reject
           </Button>
-          <Button size="lg" loading={busy === 'accept'} onClick={() => act('accept', () => api(`/api/enquiries/${id}/accept`, { method: 'POST' }), 'Enquiry accepted')}>
+          <Button size="lg" variant="success" loading={busy === 'accept'} onClick={() => act('accept', () => api(`/api/enquiries/${id}/accept`, { method: 'POST' }).then(() => shareOnOpen(id)), 'Enquiry accepted')}>
             <Check className="size-4" /> Accept
           </Button>
         </div>
@@ -138,18 +154,15 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
       const r = await confirm({ title: 'Complete this job?', body: 'Confirm the signed agreement is uploaded and the customer has their copy.', confirmLabel: 'Complete job' });
       if (!r.ok) return;
     }
-    await act('status', () => api(`/api/enquiries/${id}/status`, { body: { status: next } }), `Status updated`);
+    const ok = await act('status', () => api(`/api/enquiries/${id}/status`, { body: { status: next } }), `Status updated`);
+    if (ok && next === 'on_the_way' && share && !e?.tracking?.active) await live.current?.start();
   }
 
   return (
     <div className="space-y-4">
-      <Link href="/agent/enquiries" className="inline-flex items-center gap-1 text-sm text-slate-500">
-        <ArrowLeft className="size-4" /> My jobs
-      </Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold">{e.enquiryId}</h1>
-        <StatusBadge status={e.status} />
-      </div>
+      <ScreenHeader title={e.enquiryId} back="/agent/enquiries" action={<StatusBadge status={e.status} />} />
+
+      {e.delivery.sentAt && e.status !== 'cancelled' && <RegisteredDocs id={e.id} docs={docs} delivery={e.delivery} busy={busy} act={act} />}
 
       {/* Primary next step — big and thumb-friendly */}
       {!closed && (
@@ -158,6 +171,12 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
             <Button size="lg" className="w-full" onClick={advance} loading={busy === 'status'}>
               <nextUi.icon className="size-5" /> {nextUi.label}
             </Button>
+          )}
+          {e.status === 'accepted' && !e.tracking?.active && (
+            <label className="flex items-start gap-2.5 text-sm text-slate-700">
+              <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={share} onChange={(x) => setShare(x.target.checked)} />
+              <span>Share my live location with the customer when I start, so they can see how far I am. I can stop it any time.</span>
+            </label>
           )}
           {e.status === 'in_progress' && <Notice tone="blue">Verify the documents, complete the agreement details below and generate the agreement PDF.</Notice>}
           {e.status === 'agreement_prepared' && <Notice tone="blue">Print / share the prepared agreement, get it signed by both parties, then upload the signed copy below.</Notice>}
@@ -168,20 +187,25 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
               </a>
             )}
             {e.customer.mobile && (
-              <a href={`tel:${e.customer.mobile}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100">
+              <a href={`tel:+91${e.customer.mobile}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100">
                 <Phone className="size-4" /> Call customer
               </a>
             )}
+            {e.customer.mobile && (
+              <a href={`https://wa.me/91${e.customer.mobile}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-[15px] font-semibold text-emerald-800 hover:bg-emerald-100">
+                <MessageCircle className="size-4" /> WhatsApp
+              </a>
+            )}
           </div>
-          {canTrack && <LiveLocation enquiryId={e.id} serverActive={Boolean(e.tracking?.active)} canTrack={canTrack} onChange={reload} />}
+          {canTrack && <LiveLocation ref={live} enquiryId={e.id} serverActive={Boolean(e.tracking?.active)} canTrack={canTrack} onChange={reload} />}
         </div>
       )}
 
       <Card>
-        <ProgressTracker status={e.status} />
+        <JobSteps job={e} docsDone={hasProof('owner_id_proof') && hasProof('tenant_id_proof')} />
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="flex flex-col gap-4">
         <div className="min-w-0 space-y-4">
           {['accepted', 'on_the_way', 'arrived'].includes(e.status) && e.property.location && (
             <Card title="Route">
@@ -225,7 +249,8 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
           </Card>
 
           <Card title="Documents">
-            <DocumentList docs={docs} canDelete={(d) => d.uploadedByRole === 'agent' && !closed && !['prepared_agreement', 'signed_agreement'].includes(d.kind)} onDeleted={reload} />
+            <DocChecklist has={hasProof} />
+            <DocumentList docs={docs.filter((d) => !isBackOfficeKind(d.kind))} canDelete={(d) => d.uploadedByRole === 'agent' && !closed && !['prepared_agreement', 'signed_agreement'].includes(d.kind)} onDeleted={reload} />
             {!closed && (
               <div className="mt-4 border-t border-slate-100 pt-4">
                 <DocumentUpload enquiryId={e.id} kinds={['owner_id_proof', 'tenant_id_proof', 'property_proof', 'photo', 'other']} onUploaded={reload} />
@@ -239,7 +264,7 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
         </div>
 
         <aside className="min-w-0 space-y-4">
-          <Card title="Customer & property">
+          <Card title="Customer Details">
             <DL
               cols={1}
               items={[
@@ -335,5 +360,78 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
         <p className={cx('mt-2 text-xs text-slate-500')}>Enter the reference exactly as on the official certificate / receipt you uploaded.</p>
       </Modal>
     </div>
+  );
+}
+
+function JobSteps({ job, docsDone }: { job: View; docsDone: boolean }) {
+  if (job.status === 'cancelled') return <Notice tone="red" title="This job was cancelled" />;
+  const t = job.timeline || {};
+  const steps: [string, string | undefined, boolean][] = [
+    ['Job Accepted', t.acceptedAt, true],
+    ['Navigate to Customer', t.onTheWayAt, Boolean(t.onTheWayAt)],
+    ['Reached Customer', t.arrivedAt, Boolean(t.arrivedAt)],
+    ['Document Collection', undefined, docsDone || Boolean(t.preparedAt)],
+    ['Details Verification & Draft', t.preparedAt, Boolean(t.preparedAt)],
+    ['Agreement Signed', t.signedAt, Boolean(t.signedAt)],
+    ['Registration by Back Office', job.delivery.sentAt, Boolean(job.delivery.sentAt)],
+    ['Documents Delivered', job.delivery.deliveredAt, Boolean(job.delivery.deliveredAt)],
+  ];
+  const current = steps.findIndex((s) => !s[2]);
+  return (
+    <ol aria-label="Job progress">
+      {steps.map(([label, at, done], i) => (
+        <li key={label} className="relative flex gap-3 pb-4 last:pb-0" aria-current={i === current ? 'step' : undefined}>
+          {i < steps.length - 1 && <span className={cx('absolute top-6 left-3 h-full w-0.5 -translate-x-1/2', done ? 'bg-emerald-600' : 'bg-slate-200')} aria-hidden />}
+          <span className={cx('relative z-[1] grid size-6 shrink-0 place-items-center rounded-full', done ? 'bg-emerald-600 text-white' : i === current ? 'border-[6px] border-brand-600 bg-white' : 'border-2 border-slate-300 bg-white')}>{done && <Check className="size-3.5" />}</span>
+          <div className="text-sm">
+            <p className={cx('font-semibold', done || i === current ? 'text-slate-900' : 'text-slate-500')}>{label}</p>
+            {(at || i === current) && <p className={cx('text-xs', at ? 'text-slate-500' : 'font-medium text-brand-700')}>{at ? date(at, true) : 'In Progress'}</p>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function DocChecklist({ has }: { has: (k: string) => boolean }) {
+  return (
+    <ul className="mb-2 space-y-2">
+      {([['owner_id_proof', 'Owner ID proof (Aadhaar / PAN)'], ['tenant_id_proof', 'Tenant ID proof (Aadhaar / PAN)'], ['property_proof', 'Property proof (7/12 / Sale Deed)']] as const).map(([k, label]) => (
+        <li key={k} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
+          <span className="font-medium">{label}</span>
+          <span className={cx('font-semibold', has(k) ? 'text-emerald-700' : 'text-orange-700')}>{has(k) ? 'Uploaded ✓' : 'Pending'}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RegisteredDocs({ id, docs, delivery, busy, act }: { id: string; docs: DocItem[]; delivery: Delivery; busy: string | null; act: (key: string, fn: () => Promise<unknown>, success: string) => Promise<boolean> }) {
+  const next: { action: DeliveryAction; label: string; icon: typeof Car } | null = delivery.deliveredAt
+    ? null
+    : delivery.outForDeliveryAt
+      ? { action: 'delivered', label: 'Mark as Delivered', icon: PackageCheck }
+      : delivery.acknowledgedAt
+        ? { action: 'out_for_delivery', label: 'Out for Delivery', icon: Truck }
+        : { action: 'acknowledge', label: 'Acknowledge Documents', icon: Check };
+  return (
+    <section className="card border-brand-200 p-4">
+      <h2 className="flex items-center gap-2 font-bold"><FileCheck2 className="size-5 text-brand-600" /> Registered Documents Ready</h2>
+      <ul className="mt-2 divide-y divide-slate-100">
+        {backOfficeDocs(docs).map((d) => d && (
+          <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span className="text-sm font-semibold">{d.kind === 'government_challan' ? 'Government Challan' : 'Registered Agreement'}</span>
+            <DocButtons doc={d} />
+          </li>
+        ))}
+      </ul>
+      {next ? (
+        <Button size="lg" className="mt-2 w-full" loading={busy === 'delivery'} onClick={() => act('delivery', () => api(`/api/enquiries/${id}/delivery`, { body: { action: next.action } }), 'Delivery updated')}>
+          <next.icon className="size-5" /> {next.label}
+        </Button>
+      ) : (
+        <Notice tone="green" className="mt-2">Delivered to customer on {date(delivery.deliveredAt, true)}.</Notice>
+      )}
+    </section>
   );
 }

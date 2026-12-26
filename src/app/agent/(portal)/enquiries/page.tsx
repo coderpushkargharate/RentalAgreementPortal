@@ -1,22 +1,34 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { useApi } from '@/lib/client/hooks';
 import { VISIT_SLOT_LABELS } from '@/lib/constants';
 import { date, inr } from '@/lib/format';
-import { EmptyState, ErrorState, PageHeader, Pagination, Skeleton, StatusBadge, cx } from '@/components/ui';
+import { ScreenHeader } from '@/components/agent/parts';
+import { EmptyState, ErrorState, Pagination, Skeleton, StatusBadge, cx } from '@/components/ui';
 
 type Row = { id: string; enquiryId: string; status: string; customerName: string; city: string; area?: string; visitDate: string; visitSlot: 'morning' | 'afternoon' | 'evening'; total: number };
 
-export default function AgentJobs() {
-  const [group, setGroup] = useState<'active' | 'closed' | ''>('active');
+export default function AgentJobsPage() {
+  return <Suspense><FromUrl /></Suspense>;
+}
+
+// Keyed by the URL so the bottom "Jobs" tab goes back to active jobs.
+function FromUrl() {
+  const start = useSearchParams().get('group');
+  return <AgentJobs key={start} start={start} />;
+}
+
+function AgentJobs({ start }: { start: string | null }) {
+  const [group, setGroup] = useState<'active' | 'closed' | ''>(start === 'closed' ? 'closed' : 'active');
   const [page, setPage] = useState(1);
   const { data, error, loading, reload } = useApi<{ items: Row[]; total: number; page: number; pageSize: number }>(`/api/enquiries?page=${page}&pageSize=15${group ? `&statusGroup=${group}` : ''}`);
   return (
     <>
-      <PageHeader title="My jobs" />
+      <ScreenHeader title="My Jobs" />
       <div className="mb-4 flex gap-1" role="tablist">
         {(
           [
@@ -25,7 +37,7 @@ export default function AgentJobs() {
             ['', 'All'],
           ] as const
         ).map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={group === k} onClick={() => { setGroup(k); setPage(1); }} className={cx('rounded-full px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap', group === k ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200')}>
+          <button key={k} role="tab" aria-selected={group === k} onClick={() => { setGroup(k); setPage(1); }} className={cx('rounded-full px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap', group === k ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200')}>
             {l}
           </button>
         ))}

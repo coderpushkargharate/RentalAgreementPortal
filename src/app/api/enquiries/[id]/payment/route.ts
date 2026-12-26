@@ -23,9 +23,12 @@ export const POST = route<{ id: string }>(async (req, { id }) => {
   if (enq.status === 'cancelled') throw conflict('This enquiry is cancelled.');
   if (relation === 'assigned_agent' && body.status === 'waived') throw forbidden('Only admins can waive the fee.');
   const amount = body.status === 'paid' ? (body.amount ?? enq.pricing?.total ?? 0) : undefined;
+  // Completed jobs already have a commission: keep its rate and apply it to the recorded fee.
+  const rate = enq.status === 'completed' ? enq.commission?.ratePercent : undefined;
+  const commission = rate != null ? { 'commission.amount': Math.round(((amount ?? enq.pricing?.total ?? 0) * rate) / 100) } : {};
   await Enquiry.updateOne(
     { _id: enq._id },
-    { $set: { payment: { status: body.status, amount, method: body.method, reference: body.reference, recordedAt: new Date(), recordedBy: actor.id } } },
+    { $set: { ...commission, payment: { status: body.status, amount, method: body.method, reference: body.reference, recordedAt: new Date(), recordedBy: actor.id } } },
   );
   await logActivity({
     enquiryId: enq._id,

@@ -1,3 +1,4 @@
+import { termEnd } from '../dates';
 // Template rendering: {{placeholder}} substitution over plain text. Templates are
 // admin-configured (AgreementTemplate collection) — no legal wording lives in code.
 
@@ -102,10 +103,7 @@ export function formatDate(d: Date | string | undefined | null): string {
 
 export function endDate(start: Date | string | undefined, months: number | undefined): Date | null {
   if (!start || !months) return null;
-  const s = new Date(start);
-  const e = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + months, s.getUTCDate()));
-  e.setUTCDate(e.getUTCDate() - 1);
-  return e;
+  return termEnd(start, months);
 }
 
 export function placeholderValues(d: AgreementDetails, extra: { enquiryId: string; city?: string; agreementDate?: Date }): Record<string, string> {

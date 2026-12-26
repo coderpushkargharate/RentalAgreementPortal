@@ -1,23 +1,62 @@
 'use client';
 
 /// <reference types="google.maps" />
-import { useEffect, useRef, useState } from 'react';
-import { MapPin, ExternalLink } from 'lucide-react';
-import type { LatLng } from '@/lib/geo';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { cx } from '../ui';
+import { MARKER_COLORS, type MapMarker, type MapViewProps } from './types';
 
-// Google Maps JS API (browser key, restricted by HTTP referrer). Loaded once,
-// only on pages that show a map. Without a key we show a clear fallback.
+export type { MapMarker } from './types';
 
+// Google Maps JS API (browser key, restricted by HTTP referrer), loaded once and only on
+// pages that show a map. Without a key, or when Google refuses it (quota, billing,
+// referrer), every map switches to OpenStreetMap so nobody is left with an error box.
+
+const OsmMap = dynamic(() => import('./OsmMap'), { ssr: false });
 const BROWSER_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || '';
-export const mapsAvailable = () => Boolean(BROWSER_KEY);
+
+// A failure is remembered for this tab for 30 minutes: no error flash on each page.
+const FAILED_KEY = 'google-maps-failed-at';
+let failed = !BROWSER_KEY;
+let checked = false;
+const listeners = new Set<() => void>();
+function googleFailed() {
+  if (!checked) {
+    checked = true;
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(FAILED_KEY) || 0) < 30 * 60_000) failed = true;
+    } catch {
+      // Storage blocked: just try Google again.
+    }
+  }
+  return failed;
+}
+function reportFailure() {
+  if (failed) return;
+  failed = true;
+  try {
+    sessionStorage.setItem(FAILED_KEY, String(Date.now()));
+  } catch {}
+  listeners.forEach((f) => f());
+}
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+};
+
+export function MapView(props: MapViewProps) {
+  const useOsm = useSyncExternalStore(subscribe, googleFailed, () => !BROWSER_KEY);
+  return useOsm ? <OsmMap {...props} /> : <GoogleMap {...props} />;
+}
 
 let loader: Promise<typeof google.maps> | null = null;
-export function loadGoogleMaps(): Promise<typeof google.maps> {
+function loadGoogleMaps(): Promise<typeof google.maps> {
   if (typeof window === 'undefined') return Promise.reject(new Error('server'));
   if (!BROWSER_KEY) return Promise.reject(new Error('Google Maps browser key is not configured'));
   if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
   if (loader) return loader;
+  // Google calls this when it rejects the key.
+  (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = reportFailure;
   loader = new Promise((resolve, reject) => {
     const cb = `__raMaps${Date.now()}`;
     (window as unknown as Record<string, unknown>)[cb] = async () => {
@@ -41,48 +80,11 @@ export function loadGoogleMaps(): Promise<typeof google.maps> {
   return loader;
 }
 
-export interface MapMarker {
-  id: string;
-  position: LatLng;
-  kind: 'property' | 'agent' | 'agent-live' | 'candidate' | 'approx';
-  title?: string;
-  draggable?: boolean;
-  onDragEnd?: (p: LatLng) => void;
-  onClick?: () => void;
-}
-
-const COLORS: Record<MapMarker['kind'], string> = {
-  property: '#f57c0b',
-  agent: '#1d766d',
-  'agent-live': '#2563eb',
-  candidate: '#64748b',
-  approx: '#f57c0b',
-};
-
-export function MapView({
-  markers,
-  polyline,
-  center,
-  zoom = 14,
-  className,
-  onMapClick,
-  fit = true,
-  circleKm,
-}: {
-  markers: MapMarker[];
-  polyline?: LatLng[] | null;
-  center?: LatLng | null;
-  zoom?: number;
-  className?: string;
-  onMapClick?: (p: LatLng) => void;
-  fit?: boolean;
-  circleKm?: number;
-}) {
+function GoogleMap({ markers, polyline, center, zoom = 14, className, onMapClick, fit = true, circleKm }: MapViewProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<google.maps.Map | null>(null);
   const overlays = useRef<{ markers: google.maps.Marker[]; line?: google.maps.Polyline; circle?: google.maps.Circle }>({ markers: [] });
   const clickRef = useRef(onMapClick);
-  const [error, setError] = useState<string | null>(BROWSER_KEY ? null : 'not_configured');
   const fitted = useRef<string>('');
 
   useEffect(() => {
@@ -108,14 +110,24 @@ export function MapView({
         map.current.addListener('click', (e: google.maps.MapMouseEvent) => {
           if (e.latLng && clickRef.current) clickRef.current({ lat: e.latLng.lat(), lng: e.latLng.lng() });
         });
-        setError(null);
         draw();
       })
-      .catch((e: Error) => !cancelled && setError(e.message));
+      .catch(() => !cancelled && reportFailure());
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A used-up quota is reported only by Google drawing its own error box over the map.
+  useEffect(() => {
+    const box = el.current;
+    if (!box) return;
+    const watch = new MutationObserver(() => {
+      if (box.querySelector('[class*="gm-err"]') || box.textContent?.includes("didn't load Google Maps")) reportFailure();
+    });
+    watch.observe(box, { childList: true, subtree: true });
+    return () => watch.disconnect();
   }, []);
 
   function draw() {
@@ -133,7 +145,7 @@ export function MapView({
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
           scale: mk.kind === 'candidate' ? 7 : 10,
-          fillColor: COLORS[mk.kind],
+          fillColor: MARKER_COLORS[mk.kind],
           fillOpacity: 1,
           strokeColor: '#ffffff',
           strokeWeight: 3,
@@ -147,7 +159,7 @@ export function MapView({
       return marker;
     });
     o.line?.setMap(null);
-    o.line = polyline?.length ? new google.maps.Polyline({ map: m, path: polyline, strokeColor: '#1d766d', strokeOpacity: 0.85, strokeWeight: 5 }) : undefined;
+    o.line = polyline?.length ? new google.maps.Polyline({ map: m, path: polyline, strokeColor: '#1259f0', strokeOpacity: 0.85, strokeWeight: 5 }) : undefined;
     o.circle?.setMap(null);
     const approx = markers.find((x) => x.kind === 'approx');
     o.circle = circleKm && approx ? new google.maps.Circle({ map: m, center: approx.position, radius: circleKm * 1000, fillColor: '#f57c0b', fillOpacity: 0.12, strokeColor: '#f57c0b', strokeOpacity: 0.5, strokeWeight: 1 }) : undefined;
@@ -157,11 +169,13 @@ export function MapView({
     if (fit && key !== fitted.current) {
       fitted.current = key;
       const pts = [...markers.map((x) => x.position), ...(polyline || [])];
-      if (pts.length > 1) {
+      // Several markers on one spot count as a single point; fitting them would zoom in to the maximum.
+      const spread = pts.some((p) => Math.abs(p.lat - pts[0].lat) > 0.0005 || Math.abs(p.lng - pts[0].lng) > 0.0005);
+      if (spread) {
         const b = new google.maps.LatLngBounds();
         pts.forEach((p) => b.extend(p));
         m.fitBounds(b, 56);
-      } else if (pts.length === 1) {
+      } else if (pts.length) {
         m.setCenter(pts[0]);
         m.setZoom(zoom);
       }
@@ -177,23 +191,6 @@ export function MapView({
     if (center && map.current) map.current.panTo(center);
   }, [center?.lat, center?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (error) {
-    const first = markers[0]?.position;
-    return (
-      <div className={cx('flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center', className)}>
-        <MapPin className="size-6 text-slate-400" />
-        <p className="text-sm font-medium text-slate-700">{error === 'not_configured' ? 'Interactive map not configured' : 'Map could not be loaded'}</p>
-        <p className="max-w-xs text-xs text-slate-500">
-          {error === 'not_configured' ? 'Add NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY to enable the map. Locations still work.' : error}
-        </p>
-        {first && (
-          <a href={`https://www.google.com/maps/search/?api=1&query=${first.lat},${first.lng}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline">
-            Open in Google Maps <ExternalLink className="size-3.5" />
-          </a>
-        )}
-      </div>
-    );
-  }
   return <div ref={el} className={cx('overflow-hidden rounded-xl bg-slate-100', className)} role="region" aria-label="Map" />;
 }
 
@@ -202,7 +199,7 @@ export function MapLegend({ items }: { items: { kind: MapMarker['kind']; label: 
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
       {items.map((i) => (
         <span key={i.kind} className="inline-flex items-center gap-1.5">
-          <span className="size-2.5 rounded-full ring-2 ring-white" style={{ background: COLORS[i.kind] }} />
+          <span className="size-2.5 rounded-full ring-2 ring-white" style={{ background: MARKER_COLORS[i.kind] }} />
           {i.label}
         </span>
       ))}

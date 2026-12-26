@@ -9,6 +9,8 @@ import { setTracking, updateLocation } from '@/lib/tracking';
 import { uploadEnquiryDocument, readDocument } from '@/lib/documents/service';
 import { generateAgreementPdf, updateAgreementDetails, recordStatutoryStep } from '@/lib/agreements/service';
 import { notify } from '@/lib/notifications/service';
+import { findRenewals } from '@/lib/enquiry/renewals';
+import { termEnd } from '@/lib/dates';
 import { getSettings, updateSettings } from '@/lib/settings';
 import { ORIGIN, north, makeAgent, makeCustomer, makeAdmin, newEnquiry, setAssignment, tinyPdf, tinyPng } from './helpers';
 
@@ -74,6 +76,17 @@ describe('end-to-end service workflow (service layer, real database)', () => {
     expect(loc.eta).toMatchObject({ source: 'estimate' });
     await expect(updateLocation(id, a1, north(ORIGIN, 0.7))).rejects.toMatchObject({ status: 429 }); // throttled
 
+    cv = await customerView((await loadForActor(id, customer)).enq, await getSettings());
+    expect(cv.eta?.distanceKm).toBeGreaterThan(0.7);
+    expect(cv.tracking.ageSeconds).toBeLessThan(30);
+    // Stopping hides the distance; starting again never shows the old point as live.
+    await setTracking(id, a1, false);
+    await setTracking(id, a1, true);
+    cv = await customerView((await loadForActor(id, customer)).enq, await getSettings());
+    expect(cv.tracking).toMatchObject({ active: false, location: null, ageSeconds: null });
+    expect(cv.eta).toBeNull();
+    await updateLocation(id, a1, north(ORIGIN, 0.8), 12);
+
     // Field workflow, in order only.
     await expect(agentStatusAction(id, a1, 'arrived')).rejects.toMatchObject({ status: 409 });
     await agentStatusAction(id, a1, 'on_the_way');
@@ -124,6 +137,23 @@ describe('end-to-end service workflow (service layer, real database)', () => {
     expect(await DocumentFile.countDocuments({ enquiryId: id, kind: 'prepared_agreement', deletedAt: null })).toBe(1);
   });
 
+  it('terms agreed at the visit drive the renewal date, by the same rule as the PDF', async () => {
+    const customer = await makeCustomer();
+    const a = await makeAgent(north(ORIGIN, 1), { availability: 'offline' }); // never offered other tests' jobs
+    const { enquiry } = await newEnquiry(customer);
+    const id = String(enquiry._id);
+    await Enquiry.updateOne({ _id: id }, { $set: { status: 'arrived', assignedAgentId: a.agentProfileId } });
+    for (const [start, months] of [['2026-03-31', 11], ['2026-08-31', 6], ['2026-01-01', 11], ['2027-02-28', 12]] as const) {
+      await Enquiry.updateOne({ _id: id }, { $set: { status: 'arrived' } });
+      await updateAgreementDetails(id, a, { startDate: new Date(start), durationMonths: months, monthlyRent: 21000 });
+      await Enquiry.updateOne({ _id: id }, { $set: { status: 'signed' } });
+      const e = (await Enquiry.findById(id).lean())!;
+      expect(e.terms).toMatchObject({ durationMonths: months, monthlyRent: 21000 });
+      const hit = (await findRenewals(-20000, 20000)).find((r) => String(r._id) === id);
+      expect(hit?.endDate.toISOString()).toBe(termEnd(new Date(start), months).toISOString());
+    }
+  });
+
   it('rejects disguised files and oversize uploads', async () => {
     const customer = await makeCustomer();
     await makeAgent(north(ORIGIN, 1));
@@ -166,7 +196,7 @@ describe('end-to-end service workflow (service layer, real database)', () => {
   it('admin cannot set document-backed statuses without the document', async () => {
     const customer = await makeCustomer();
     const admin = await makeAdmin();
-    const agent = await makeAgent(north(ORIGIN, 1));
+    const agent = await makeAgent(north(ORIGIN, 0.2)); // nearest of all, so always among the two offered
     const { enquiry } = await newEnquiry(customer);
     const id = String(enquiry._id);
     await acceptOffer(id, agent.agentProfileId, agent.id);

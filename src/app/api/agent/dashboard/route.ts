@@ -29,7 +29,11 @@ export const GET = route(async (req) => {
       .sort({ createdAt: -1 })
       .limit(20)
       .lean(),
-    Enquiry.find({ assignedAgentId: agentId }).sort({ updatedAt: -1 }).limit(50).lean(),
+    // Open jobs, plus completed ones whose registered documents are still to be delivered.
+    Enquiry.find({ assignedAgentId: agentId, $or: [{ status: { $in: ACTIVE_FIELD_STATUSES } }, { status: 'completed', 'delivery.sentAt': { $ne: null }, 'delivery.deliveredAt': null }] })
+      .sort({ updatedAt: -1 })
+      .limit(200)
+      .lean(),
     Enquiry.aggregate([
       { $match: { assignedAgentId: agentId } },
       {
@@ -50,15 +54,21 @@ export const GET = route(async (req) => {
   const base = fromPoint(profile.baseLocation)!;
   const s = stats[0] || { total: 0, accepted: 0, completed: 0, cancelled: 0, todayVisits: 0, earnings: 0 };
   return ok({
+    name: actor.name,
+    photoUrl: profile.photoDocId ? `/api/documents/${profile.photoDocId}` : null,
     verificationStatus: profile.verificationStatus,
     availability: profile.availability,
     stats: { totalAssigned: s.total, newOffers: offers.length, accepted: s.accepted, todayVisits: s.todayVisits, completed: s.completed, cancelled: s.cancelled, earnings: s.earnings },
     offers: offers.map((e) => {
       const o = e.assignment.offers.find((x) => String(x.agentId) === actor.agentProfileId && x.response === 'pending');
+      const chosen = String(e.assignment.requestedAgentId) === actor.agentProfileId;
       return {
         id: String(e._id),
         enquiryId: e.enquiryId,
-        customerFirstName: e.customer.name.split(' ')[0],
+        chosen,
+        address: chosen ? e.property.address : undefined,
+        customerMobile: chosen ? e.customer.mobile : undefined,
+        customerFirstName: chosen ? e.customer.name : e.customer.name.split(' ')[0],
         area: e.property.area,
         city: e.property.city,
         pinCode: e.property.pinCode,
@@ -86,6 +96,9 @@ export const GET = route(async (req) => {
       visitDate: e.preferredVisit.date,
       visitSlot: e.preferredVisit.slot,
       trackingActive: Boolean(e.tracking?.active),
+      address: e.property.address,
+      location: fromPoint(e.property.location),
+      documentsReady: Boolean(e.delivery?.sentAt && !e.delivery.deliveredAt),
     })),
   });
 });

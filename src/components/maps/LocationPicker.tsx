@@ -5,7 +5,7 @@ import { Crosshair, Loader2, MapPin, Search } from 'lucide-react';
 import { api, uuid } from '@/lib/client/api';
 import { useDebounced } from '@/lib/client/hooks';
 import type { LatLng } from '@/lib/geo';
-import { MapView, mapsAvailable } from './MapView';
+import { MapView } from './MapView';
 import { Button, Notice, cx } from '../ui';
 
 export interface ResolvedAddress {
@@ -125,8 +125,6 @@ export function LocationPicker({
     }
   }
 
-  const hasMap = mapsAvailable();
-
   return (
     <div className="space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -169,9 +167,8 @@ export function LocationPicker({
 
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
-      {hasMap ? (
-        <MapView
-          className={cx(heightClass, error && 'ring-2 ring-rose-300')}
+      <MapView
+        className={cx(heightClass, error && 'ring-2 ring-rose-300')}
           markers={value ? [{ id: 'p', position: value, kind: 'property', draggable: true, title: 'Property', onDragEnd: (p) => { onChange({ ...p, source: 'map' }); void reverse(p); } }] : []}
           center={value}
           zoom={17}
@@ -181,47 +178,14 @@ export function LocationPicker({
             void reverse(p);
           }}
         />
-      ) : (
-        <ManualCoords value={value} onChange={(p) => onChange({ ...p, source: 'manual' })} />
-      )}
       {value && (
         <p className="flex items-center gap-1.5 text-xs text-slate-500">
           {gpsBusy && <Loader2 className="size-3 animate-spin" />}
           Pinned at {value.lat.toFixed(5)}, {value.lng.toFixed(5)}
-          {hasMap && ' · tap the map or drag the pin to adjust'}
+          {' · tap the map or drag the pin to adjust'}
         </p>
       )}
       {error && <p className="text-sm text-rose-600" role="alert">{error}</p>}
-    </div>
-  );
-}
-
-function ManualCoords({ value, onChange }: { value: LatLng | null; onChange: (p: LatLng) => void }) {
-  const [lat, setLat] = useState(value ? String(value.lat) : '');
-  const [lng, setLng] = useState(value ? String(value.lng) : '');
-  // Follow external changes (e.g. GPS) without clobbering partial typing like "18.".
-  const [prev, setPrev] = useState(value);
-  if (value !== prev) {
-    setPrev(value);
-    if (value && (Number(lat) !== value.lat || Number(lng) !== value.lng)) {
-      setLat(String(value.lat));
-      setLng(String(value.lng));
-    }
-  }
-  const apply = (a: string, b: string) => {
-    const x = Number(a);
-    const y = Number(b);
-    if (a && b && Number.isFinite(x) && Number.isFinite(y)) onChange({ lat: x, lng: y });
-  };
-  return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
-      <p className="mb-3 text-sm text-slate-600">
-        The interactive map is not configured. Use <strong>current location</strong>, or enter coordinates (open Google Maps, long-press the property and copy the numbers).
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <input className="input" inputMode="decimal" placeholder="Latitude e.g. 18.5074" value={lat} onChange={(e) => { setLat(e.target.value); apply(e.target.value, lng); }} aria-label="Latitude" />
-        <input className="input" inputMode="decimal" placeholder="Longitude e.g. 73.8077" value={lng} onChange={(e) => { setLng(e.target.value); apply(lat, e.target.value); }} aria-label="Longitude" />
-      </div>
     </div>
   );
 }

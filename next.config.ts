@@ -2,13 +2,13 @@ import type { NextConfig } from 'next';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-// Google Maps JS API needs its script, tile, font and data hosts.
+// OpenStreetMap tiles are the fallback map. Google Maps JS API needs its script, tile, font and data hosts.
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} https://maps.googleapis.com https://maps.gstatic.com`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com",
+  "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://tile.openstreetmap.org",
   "connect-src 'self' https://maps.googleapis.com https://*.googleapis.com https://*.gstatic.com",
   "worker-src 'self' blob:",
   "frame-src 'self' blob:",

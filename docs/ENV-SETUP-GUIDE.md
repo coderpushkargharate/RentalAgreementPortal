@@ -50,6 +50,8 @@ The app **never invents a credential**. When a provider's variables are missing:
 | `STORAGE_LOCAL_DIR` | No (default `./storage/uploads`) | No | Folder for local uploads |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | Required when `STORAGE_DRIVER=s3` | No | Bucket |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Required when `STORAGE_DRIVER=s3` | **Secret key is secret** | Bucket credentials |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Optional | **`RAZORPAY_KEY_SECRET` is secret** | Online "Pay Now" for customers |
+| `ANTHROPIC_API_KEY` | Optional | **No – secret** | Reads drafts from images / PDFs and improves voice drafts |
 | `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` / `ADMIN_SEED_NAME` / `ADMIN_SEED_MOBILE` | Only when running `npm run seed:admin` | **Password is secret** | First super admin |
 | `DEMO_SEED_PASSWORD` | Only for `npm run seed:demo` (dev) | Secret | Password of the demo accounts |
 
@@ -241,7 +243,22 @@ Works with AWS S3, Cloudflare R2, DigitalOcean Spaces, MinIO and other S3-compat
 
 ---
 
-## 8. Seeding (scripts only)
+## 8. Online payment and AI draft reading (optional)
+
+### `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`
+- Create test keys first in the Razorpay dashboard, try one payment, then switch to live keys.
+- Turn on **automatic capture**: a payment that is only authorised is not shown as paid.
+- "Paid" is written only after the signature is checked and Razorpay itself confirms the captured payment. There is no webhook; if the browser closes midway, the payment is picked up when the customer presses *Pay Now* again.
+- Without keys the customer is asked to pay the executive, who records cash / UPI.
+
+### `ANTHROPIC_API_KEY`
+- Server only. Used when a person chooses to have an uploaded image / PDF (or a voice transcript) read.
+- The file goes to Anthropic; the model used requires 30-day data retention. ID numbers are never extracted.
+- Without the key the file is still saved and the details are typed; voice uses the built-in parser. Speech is turned into text by the browser (Chrome sends audio to Google for this).
+
+---
+
+## 9. Seeding (scripts only)
 
 These variables are read only by the `npm run seed:*` scripts; the running app ignores them.
 

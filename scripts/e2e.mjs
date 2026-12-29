@@ -513,12 +513,101 @@ try {
     assert((await s.del(`/api/documents/${preparedDocId}`)).status === 403, 'support must not delete documents');
     assert((await s.post(`/api/enquiries/${enquiryId}/status`, { status: 'cancelled', note: 'x' })).status === 403, 'support must not change status');
   });
+  console.log('\nNew flow: draft → booking → amount → back office → client');
+  await step('spoken draft is parsed, saved and private to its owner', async () => {
+    const p = await cust.post('/api/drafts/parse', { text: 'Owner name is Ramesh Patil. Rent 25000. For 11 months', smart: false });
+    assert(p.status === 200, `parse ${p.status} ${JSON.stringify(p.json)}`);
+    const f = new FormData();
+    f.set('data', JSON.stringify({ source: 'voice', fields: { ownerName: 'Ramesh Patil', monthlyRent: 25000, durationMonths: 11 } }));
+    const d = await cust.form('/api/drafts', f);
+    assert(d.status === 201, `save ${d.status} ${JSON.stringify(d.json)}`);
+    assert((await cust.get(`/api/drafts/${d.data.draft.id}`)).status === 200, 'own');
+    assert((await cust2.get(`/api/drafts/${d.data.draft.id}`)).status === 404, 'other customer');
+    assert((await anon.get('/api/drafts')).status === 401, 'anonymous');
+  });
+  await step('amount is shared, the file reaches the back office and returns registered', async () => {
+    await agent2.patch('/api/agent/me', { availability: 'offline' });
+    await agent.patch('/api/agent/me', { availability: 'available' });
+    const b = await cust.post('/api/enquiries', {
+      idempotencyKey: `new-${Date.now()}-abcdef`, customerName: 'E2E Customer', customerRole: 'tenant', visitType: 'instant',
+      property: { address: 'Flat 9, Test Society', area: 'Kothrud', city: 'Pune', pinCode: '411038', type: '2bhk', lat: 18.5074, lng: 73.8077, locationSource: 'gps' },
+      owner: { name: 'Owner Person', mobile: '9866666666', address: 'Owner address' }, tenant: { name: 'E2E Customer', mobile: '9822222222', address: 'Tenant address' },
+      terms: { durationMonths: 11, monthlyRent: 25000, securityDeposit: 50000, startDate: tomorrow }, preferredVisit: { date: tomorrow, slot: 'morning' },
+    });
+    assert(b.status === 201, `book ${b.status} ${JSON.stringify(b.json)}`);
+    const id = b.data.id;
+    const go = async (c, path, body, want = 200) => {
+      const r = await c.post(`/api/enquiries/${id}/${path}`, body);
+      assert(r.status === want, `${path} ${JSON.stringify(body)} → ${r.status} ${JSON.stringify(r.json)}`);
+      return r;
+    };
+    const file = async (c, kind) => {
+      const f = new FormData();
+      f.set('kind', kind);
+      f.set('file', pdfBlob(), `${kind}.pdf`);
+      const r = await c.form(`/api/enquiries/${id}/documents`, f);
+      assert(r.status === 201, `${kind} ${r.status}`);
+    };
+    await go(agent, 'accept');
+    await go(agent, 'field', { action: 'client_called' });
+    await go(agent, 'status', { status: 'on_the_way' });
+    await go(agent, 'status', { status: 'arrived', lat: 18.5075, lng: 73.8077 });
+    await go(agent, 'status', { status: 'in_progress' });
+    await go(agent, 'agreement/generate', {});
+    await go(agent, 'field', { action: 'portal_done', reference: 'APP-100' });
+    await go(agent, 'field', { action: 'biometric_done' });
+    await file(agent, 'signed_agreement');
+    await go(cust, 'charges', { items: [{ name: 'Free', price: 1 }], gstPercent: 0 }, 403);
+    await go(agent, 'charges', { items: [{ name: 'Service Fee', price: 799 }, { name: 'Portal Charges', price: 200 }, { name: 'Handling', price: 100 }], gstPercent: 18 });
+    const seen = await cust.get(`/api/enquiries/${id}`);
+    assert(seen.data.pricing.total === 1297 && seen.data.pricing.sharedAt && seen.data.payment.status === 'unpaid', JSON.stringify(seen.data.pricing));
+    assert((await cust.post(`/api/enquiries/${id}/pay`, {})).status === 409, 'pay without a provider must be refused');
+    await go(agent, 'submit');
+
+    const bp = pw();
+    assert((await admin.post('/api/admin/users', { name: 'Office User', email: 'office@example.invalid', mobile: '9866600000', password: bp, adminRole: 'back_office' })).status === 201, 'create office user');
+    const office = client();
+    assert((await office.post('/api/auth/login', { portal: 'admin', identifier: 'office@example.invalid', password: bp })).status === 200, 'office login');
+    const q = await office.get('/api/admin/back-office?stage=verify');
+    assert(q.status === 200 && q.data.items.some((x) => x.id === id), 'file missing from the queue');
+    assert((await office.get('/api/admin/expenses')).status === 403 && (await office.get(`/api/admin/agents/${agentProfileId}/hr`)).status === 403, 'office role too wide');
+    await go(agent, 'back-office', { action: 'forward_to_challan' }, 403);
+    await go(office, 'back-office', { action: 'save_checks', checks: { terms: true, kyc: true, property: true, draft: true, documents: true } });
+    await go(office, 'back-office', { action: 'forward_to_challan' });
+    await go(office, 'back-office', { action: 'save_challan', grn: 'MH12345', challanDate: tomorrow, challanAmount: '1000', dscNumber: 'DSC1', dscDate: tomorrow });
+    await go(office, 'back-office', { action: 'submit_government', reference: 'GOV-1' });
+    await file(office, 'government_challan');
+    await file(office, 'registered_agreement');
+    await go(office, 'back-office', { action: 'complete', registrationReference: 'REG-9' });
+    const c = await cust.get(`/api/enquiries/${id}`);
+    assert(c.data.documents.some((d) => d.kind === 'registered_agreement') && c.data.agreement.registrationReference === 'REG-9', 'client did not receive it');
+    const html = await (await office.get('/admin/back-office')).res.text();
+    assert(html.includes('</html>'), 'office page');
+  });
+  await step('overview, account summary, attendance, personnel record and expenses respond', async () => {
+    const o = await admin.get('/api/admin/overview?period=month');
+    assert(o.status === 200 && o.data.cards.received.value === 2 && o.data.visitTypes.find((v) => v.type === 'instant').bookings === 1, JSON.stringify(o.data?.cards));
+    assert((await cust.get('/api/account/overview')).status === 200 && (await cust.get('/api/account/documents')).status === 200, 'account');
+    const at = await agent.get('/api/agent/attendance');
+    assert(at.status === 200 && at.data.workingDays === 1, JSON.stringify(at.json));
+    assert((await agent.get(`/api/admin/agents/${agentProfileId}/hr`)).status === 403, 'agent reads HR');
+    const hr = `/api/admin/agents/${agentProfileId}/hr`;
+    assert((await admin.put(hr, { kyc: { aadhaarLast4: '123412341234' } })).status === 400, 'full Aadhaar must be refused');
+    assert((await admin.put(hr, { hr: { role: 'field_executive', branch: 'Pune', joiningDate: '2026-01-05' }, bank: { ifsc: 'sbin0001234', accountLast4: '4587' } })).status === 200, 'hr save');
+    const r = await admin.get(hr);
+    assert(r.data.employeeId && r.data.bank.ifsc === 'SBIN0001234', JSON.stringify(r.data?.bank));
+    const list = await admin.get('/api/admin/agents?branch=Pune');
+    assert(list.data.total === 1 && list.data.counts.total >= 2, JSON.stringify(list.data?.counts));
+    const x = await admin.post('/api/admin/expenses', { day: new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), category: 'travel', amount: 250 });
+    assert(x.status === 201 && (await admin.get('/api/admin/expenses')).data.total === 250, 'expense');
+    assert((await admin.del(`/api/admin/expenses/${x.data.id}`)).status === 200, 'expense delete');
+  });
   await step('every page of all three panels renders for its role', async () => {
     const pages = [
       [anon, ['/', '/login', '/register', '/enquiry/new', '/agent/login', '/agent/register', '/admin/login']],
-      [cust, ['/account', '/account/profile', `/account/enquiries/${enquiryId}`]],
-      [agent, ['/agent', '/agent/enquiries', `/agent/enquiries/${enquiryId}`, '/agent/profile', '/agent/requests', '/agent/schedule', '/agent/map', '/agent/earnings', '/agent/performance', '/agent/wallet', '/agent/notifications', '/agent/support']],
-      [admin, ['/admin', '/admin/enquiries', '/admin/enquiries/new', '/admin/payments', '/admin/renewals', '/admin/areas', `/admin/enquiries/${enquiryId}`, '/admin/agents', `/admin/agents/${agentProfileId}`, '/admin/agents/new', '/admin/customers', '/admin/pricing', '/admin/templates', '/admin/documents', '/admin/notifications', '/admin/reports', '/admin/users', '/admin/content', '/admin/settings', '/admin/audit']],
+      [cust, ['/account', '/draft', '/account/bookings', '/account/agreements', '/account/payments', '/account/documents', '/account/support', '/account/profile', `/account/enquiries/${enquiryId}`]],
+      [agent, ['/agent', '/agent/drafts', '/agent/attendance', '/agent/processing', '/agent/enquiries', `/agent/enquiries/${enquiryId}`, '/agent/profile', '/agent/requests', '/agent/schedule', '/agent/map', '/agent/earnings', '/agent/performance', '/agent/wallet', '/agent/notifications', '/agent/support']],
+      [admin, ['/admin', '/admin/back-office', '/admin/expenses', '/admin/drafts', '/admin/enquiries', '/admin/enquiries/new', '/admin/payments', '/admin/renewals', '/admin/areas', `/admin/enquiries/${enquiryId}`, '/admin/agents', `/admin/agents/${agentProfileId}`, '/admin/agents/new', '/admin/customers', '/admin/pricing', '/admin/templates', '/admin/documents', '/admin/notifications', '/admin/reports', '/admin/users', '/admin/content', '/admin/settings', '/admin/audit']],
     ];
     const bad = [];
     for (const [c, list] of pages) {

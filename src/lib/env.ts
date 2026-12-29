@@ -79,6 +79,16 @@ export const env = {
     get from() { return str('EMAIL_FROM'); },
     get configured() { return Boolean(this.host && this.from); },
   },
+  // Optional online payments. Without both keys the customer pays the executive directly.
+  razorpay: {
+    get keyId() { return str('RAZORPAY_KEY_ID'); },
+    get keySecret() { return str('RAZORPAY_KEY_SECRET'); },
+    get configured() { return Boolean(this.keyId && this.keySecret); },
+  },
+  // Optional: reads uploaded agreements / ID papers into draft fields.
+  get anthropicKey() {
+    return str('ANTHROPIC_API_KEY');
+  },
   storage: {
     get driver() { return (str('STORAGE_DRIVER') || 'local').toLowerCase() as 'local' | 's3'; },
     get localDir() { return str('STORAGE_LOCAL_DIR') || './storage/uploads'; },

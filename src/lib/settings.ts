@@ -26,6 +26,12 @@ export const SettingsSchema = z.object({
   commission: z.object({
     defaultRatePercent: z.number().min(0).max(100),
   }),
+  // Starting values for the executive's final bill; each line stays editable per job.
+  charges: z.object({
+    portalCharge: z.number().min(0).max(100_000),
+    handlingCharge: z.number().min(0).max(100_000),
+    gstPercent: z.number().min(0).max(28),
+  }),
   notifications: z.object({
     whatsapp: z.boolean(),
     sms: z.boolean(),
@@ -65,6 +71,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   },
   privacy: { agentMobileVisibility: 'after_accept', showAgentEmail: false, trackingMinIntervalSeconds: 15 },
   commission: { defaultRatePercent: 20 },
+  charges: { portalCharge: 200, handlingCharge: 100, gstPercent: 18 },
   notifications: { whatsapp: true, sms: true, email: true },
   otp: { requireForCustomers: true },
   uploads: { maxSizeMb: 10 },

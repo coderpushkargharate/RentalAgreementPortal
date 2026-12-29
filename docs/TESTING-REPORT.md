@@ -1,6 +1,6 @@
 # Testing report
 
-**Date:** 18 Dec 2026
+**Date:** 29 Dec 2026
 **Environment:** Windows 10, Node.js, MongoDB 7.0.14 (mongodb-memory-server), Next.js 16.5.3 production build.
 **Scope:** everything below ran against a **real MongoDB** (in-memory, throwaway) — no mocked database. No external provider credentials were used, so no real message was sent.
 
@@ -10,13 +10,13 @@
 |---|---|---|
 | TypeScript (strict) | `npm run typecheck` | ✅ 0 errors |
 | ESLint (Next + React Compiler hooks rules + a11y) | `npm run lint` | ✅ 0 errors, 0 warnings |
-| Unit + integration tests | `npm test` | ✅ **44 / 44** passed (3 files) |
-| Production build | `npm run build` | ✅ compiled; 63 API routes + all pages; no tracing warnings |
-| HTTP end-to-end against `next start` | `npm run test:e2e` | ✅ **52 / 52** passed |
+| Unit + integration tests | `npm test` | ✅ **52 / 52** passed (4 files) |
+| Production build | `npm run build` | ✅ compiled; 85 API routes + all pages; no tracing warnings |
+| HTTP end-to-end against `next start` | `npm run test:e2e` | ✅ **55 / 55** passed |
 | Dependency audit | `npm audit --omit=dev` | ✅ 0 vulnerabilities |
 | Seed scripts | in-memory DB smoke run | ✅ idempotent; weak admin password refused; demo seeding refused with `NODE_ENV=production`; `--clear` removes only demo records; indexes synced for 15 collections |
 | Local dev mode | `npm run dev:memory` | ✅ boots, `/api/health` → db up, home renders |
-| Visual QA | headless Chrome, 390 px and 1366 px, 17 screens across all three panels | ✅ no horizontal overflow on any screen; layouts reviewed by screenshot |
+| Visual QA (29 Dec) | headless Chrome, 390 px and 1440 px, 22 screens across all three panels, at every stage of a job | ✅ no horizontal overflow on any screen; layouts reviewed by screenshot |
 
 ## Unit tests (`tests/unit.test.ts`, 23)
 
@@ -55,7 +55,13 @@
 - **external notifications are never recorded as sent without provider confirmation**;
 - an admin cannot set prepared / signed / completed without the document.
 
-## End-to-end HTTP tests (`scripts/e2e.mjs`, 52)
+**`tests/office.test.ts`** (8):
+- bill totals and GST computed on the server; Razorpay signature check; limits of the back-office role;
+- spoken drafts in English and Marathi; unknown fields such as ID numbers dropped;
+- attendance: double taps, sessions past midnight, leave;
+- the whole path visit → portal → biometric → amount → back office → government query → registered copy to the client, in order only, including two people pressing the same button.
+
+## End-to-end HTTP tests (`scripts/e2e.mjs`, 55)
 
 These run against the production build, with a throwaway database and random test credentials.
 
@@ -117,6 +123,9 @@ These run against the production build, with a throwaway database and random tes
 
 | Item | Status |
 |---|---|
+| Razorpay payment | Signature check and the *not configured* path are tested. No real or test-mode payment was made. **Pay once with test keys before going live.** |
+| AI reading of images / PDFs | Not run against the real service (no key). The path without a key is tested. |
+| Voice input | The parser is tested on text; the microphone was not tested on a device. Works in browsers with speech recognition (Chrome). |
 | Google Maps (JS map, Places autocomplete, Geocoding, Routes API) | Code paths are implemented, with timeouts, caching and rate limits. Without keys the fallbacks were tested: manual coordinates, Google Maps links, labelled estimates. **Verify with real keys before launch.** |
 | WhatsApp Cloud API, MSG91, Twilio, SMTP | The adapters were written against the providers' documented APIs. Tested: the *not configured → skipped* path, and the honest status recording. **Send a test from each configured channel and check Admin → Notifications.** |
 | OTP delivery | The OTP logic is tested; real delivery depends on the provider. |

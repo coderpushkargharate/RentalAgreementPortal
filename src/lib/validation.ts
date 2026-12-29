@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PROPERTY_TYPES, VISIT_SLOTS } from './constants';
+import { PROPERTY_TYPES, VISIT_SLOTS, VISIT_TYPES } from './constants';
 
 // Shared input schemas. Every API route parses its input through one of these,
 // so request bodies can never smuggle MongoDB operators ({"$gt": ""}) into queries:
@@ -104,6 +104,9 @@ export const EnquiryCreateSchema = z
     requiredServices: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(20).default([]),
     preferredVisit: z.object({ date: dateStr, slot: z.enum(VISIT_SLOTS) }),
     instructions: z.string().trim().max(2000).optional().default(''),
+    visitType: z.enum(VISIT_TYPES).default('my_agreement'),
+    // Saved draft (image / voice) whose details start the agreement.
+    draftId: objectId.optional(),
     // Agent chosen by the customer; the nearest available one otherwise.
     preferredAgentId: objectId.optional(),
   })

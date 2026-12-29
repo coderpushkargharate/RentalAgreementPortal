@@ -9,9 +9,10 @@ import { useApi, useFormInit } from '@/lib/client/hooks';
 import type { LatLng } from '@/lib/geo';
 import { date, inr, relative } from '@/lib/format';
 import { useCan } from '@/components/admin/AdminContext';
+import { ExecutiveRecord, RECORD_TABS, type RecordTab } from '@/components/admin/ExecutiveRecord';
 import { AgentProfileFields, profilePayload } from '@/components/agent/ProfileFields';
 import { MapView } from '@/components/maps/MapView';
-import { Badge, Button, Card, DL, EmptyState, ErrorState, Input, PageSkeleton, Select, StatCard, StatusBadge, useUi, type Tone } from '@/components/ui';
+import { Badge, Button, Card, DL, EmptyState, ErrorState, Input, PageSkeleton, Select, StatCard, StatusBadge, cx, useUi, type Tone } from '@/components/ui';
 
 const VERIFY_TONE: Record<string, Tone> = { pending: 'amber', approved: 'green', rejected: 'red', suspended: 'red' };
 
@@ -49,6 +50,7 @@ export default function AdminAgent({ params }: { params: Promise<{ id: string }>
   const [ctl, setCtl] = useFormInit(a, (x) => ({ priority: String(x.priority ?? 0), commission: x.commissionRatePercent != null ? String(x.commissionRatePercent) : '', name: x.user?.name || '', email: x.user?.email || '' }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<RecordTab | 'service'>('service');
 
   if (loading && !a) return <PageSkeleton />;
   if (error || !a || !f || !ctl) return <ErrorState message={error?.message} onRetry={reload} />;
@@ -85,7 +87,7 @@ export default function AdminAgent({ params }: { params: Promise<{ id: string }>
   return (
     <div className="space-y-5">
       <Link href="/admin/agents" className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800">
-        <ArrowLeft className="size-4" /> Agents
+        <ArrowLeft className="size-4" /> Executive Directory
       </Link>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -132,6 +134,12 @@ export default function AdminAgent({ params }: { params: Promise<{ id: string }>
         <StatCard label="Commission earned" value={inr(a.performance.commission)} tone="brand" hint={a.performance.avgAcceptMinutes != null ? `Avg ${a.performance.avgAcceptMinutes} min to accept` : undefined} />
       </div>
 
+      {manage && (
+        <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="Executive record">
+          {([['service', 'Service & Account'], ...RECORD_TABS] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cx('rounded-t-lg px-4 py-2.5 text-sm font-semibold whitespace-nowrap', tab === k ? 'bg-brand-600 text-white' : 'text-slate-700 hover:bg-slate-100')}>{l}</button>)}
+        </div>
+      )}
+      {tab !== 'service' ? <ExecutiveRecord id={id} tab={tab} /> : (
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div className="min-w-0 space-y-5">
           <Card title="Service profile">
@@ -224,6 +232,7 @@ export default function AdminAgent({ params }: { params: Promise<{ id: string }>
           )}
         </aside>
       </div>
+      )}
     </div>
   );
 }

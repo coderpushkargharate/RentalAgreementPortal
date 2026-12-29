@@ -7,6 +7,7 @@ import { fromPoint, toPoint } from '@/lib/geo';
 import { AGENT_AVAILABILITY } from '@/lib/constants';
 import { AgentProfile } from '@/models/AgentProfile';
 import { User } from '@/models/User';
+import { setOnline } from '@/lib/attendance';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,5 +70,6 @@ export const PATCH = route(async (req) => {
     if (p.baseLat != null && p.baseLng != null) set.baseLocation = toPoint({ lat: p.baseLat, lng: p.baseLng });
   }
   await AgentProfile.updateOne({ _id: actor.agentProfileId }, { $set: set });
+  if (body.availability) await setOnline(actor.agentProfileId!, body.availability !== 'offline');
   return ok({ updated: true });
 });

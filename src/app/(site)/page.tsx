@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, BadgeCheck, CalendarCheck, CheckCircle2, ClipboardCheck, FileSignature, MapPinned, Navigation, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarCheck, CalendarDays, CheckCircle2, ClipboardCheck, FilePlus2, FileSignature, MapPinned, Navigation, Route, Scale, ShieldCheck, UserCheck } from 'lucide-react';
 import { publicData } from '@/lib/public-data';
 import { inr } from '@/lib/format';
 
@@ -23,22 +23,25 @@ export default async function Home() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-brand-50 via-white to-slate-50">
+      <section className="relative overflow-hidden bg-gradient-to-b from-brand-100/70 via-brand-50 to-slate-50">
         <div className="pointer-events-none absolute -top-24 -right-24 size-[28rem] rounded-full bg-brand-200/40 blur-3xl" aria-hidden />
         <div className="pointer-events-none absolute -bottom-32 -left-24 size-[24rem] rounded-full bg-accent-200/40 blur-3xl" aria-hidden />
         <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 sm:px-6 md:py-20 lg:grid-cols-[1.1fr_0.9fr]">
           <div className="animate-slide-up">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-brand-700 shadow-sm ring-1 ring-brand-100">
-              <Sparkles className="size-3.5" /> Rent & Leave-and-License agreements
+              <Scale className="size-3.5" /> Rent & Leave-and-License agreements
             </span>
             <h1 className="mt-4 text-4xl leading-[1.1] font-extrabold sm:text-5xl">{content.heroTitle}</h1>
             <p className="mt-4 max-w-xl text-lg text-slate-600">{content.heroSubtitle}</p>
-            <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-              <Link href="/enquiry/new" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-brand-600 px-6 font-semibold text-white shadow-lg shadow-brand-900/15 transition hover:bg-brand-700">
-                Book an agent <ArrowRight className="size-4" />
+            <div className="mt-7 grid max-w-md gap-3">
+              <Link href="/enquiry/new" className="flex h-14 items-center gap-3 rounded-xl bg-brand-600 px-6 text-lg font-semibold text-white shadow-lg shadow-brand-900/15 transition hover:bg-brand-700">
+                <CalendarDays className="size-6" /> <span className="flex-1 text-center">Book Appointment</span> <ArrowRight className="size-5" />
               </Link>
-              <Link href="/account" className="inline-flex h-12 items-center justify-center rounded-xl border border-slate-300 bg-white px-6 font-semibold text-slate-700 hover:bg-slate-50">
-                Track my enquiry
+              <Link href="/draft" className="flex h-14 items-center gap-3 rounded-xl border-2 border-brand-500 bg-white px-6 text-lg font-semibold text-brand-700 transition hover:bg-brand-50">
+                <FilePlus2 className="size-6" /> <span className="flex-1 text-center">Create Draft</span> <ArrowRight className="size-5" />
+              </Link>
+              <Link href="/account" className="flex h-14 items-center gap-3 rounded-xl border-2 border-brand-500 bg-white px-6 text-lg font-semibold text-brand-700 transition hover:bg-brand-50">
+                <Route className="size-6" /> <span className="flex-1 text-center">Track My Enquiry</span> <ArrowRight className="size-5" />
               </Link>
             </div>
             {content.serviceCities && <p className="mt-5 text-sm text-slate-500">Now serving: {content.serviceCities}</p>}
@@ -46,7 +49,7 @@ export default async function Home() {
           <div className="relative animate-fade-in">
             <div className="card overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-5 py-3">
-                <p className="text-sm font-semibold text-slate-700">Enquiry RA·0142</p>
+                <p className="text-sm font-semibold text-slate-700">Enquiry RA-0142</p>
                 <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-200">Agent on the way</span>
               </div>
               <div className="relative h-44 bg-[linear-gradient(135deg,#e6f5f2_25%,#f1f8f6_25%,#f1f8f6_50%,#e6f5f2_50%,#e6f5f2_75%,#f1f8f6_75%)] bg-[length:28px_28px]">
@@ -66,7 +69,8 @@ export default async function Home() {
                 ))}
               </ol>
             </div>
-            <p className="mt-2 text-center text-xs text-slate-400">Illustration of the live tracking view</p>
+            <p className="mt-3 text-center text-sm font-semibold text-slate-700">Real-time tracking for your agreement</p>
+            <p className="text-center text-xs text-slate-500">Sample view</p>
           </div>
         </div>
       </section>
@@ -105,7 +109,7 @@ export default async function Home() {
                 <div key={p.code} className="card flex flex-col p-6">
                   <h3 className="text-lg font-semibold">{p.name}</h3>
                   {p.description && <p className="mt-1.5 flex-1 text-sm text-slate-600">{p.description}</p>}
-                  <p className="mt-4 font-display text-3xl font-extrabold text-slate-900">{inr(p.price)}</p>
+                  <p className="mt-4 flex flex-wrap items-baseline gap-2 font-display text-3xl font-extrabold text-slate-900">{inr(p.price)}{p.mrp && <s className="text-base font-medium text-slate-600">{inr(p.mrp)}</s>}</p>
                   {p.priceNote && <p className="mt-1 text-xs text-slate-500">{p.priceNote}</p>}
                 </div>
               ))}

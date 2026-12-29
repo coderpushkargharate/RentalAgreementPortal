@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Building2, CalendarDays, Check, FileUp, Home, MapPin, Paperclip, Trash2, Users } from 'lucide-react';
 import { api, ApiClientError, uuid } from '@/lib/client/api';
-import { PROPERTY_TYPES, PROPERTY_TYPE_LABELS, VISIT_SLOTS, VISIT_SLOT_LABELS, DOCUMENT_KIND_LABELS, type DocumentKind } from '@/lib/constants';
+import { PROPERTY_TYPES, PROPERTY_TYPE_LABELS, VISIT_SLOTS, VISIT_SLOT_LABELS, VISIT_TYPES, VISIT_TYPE_LABELS, type VisitType, DOCUMENT_KIND_LABELS, type DocumentKind } from '@/lib/constants';
 import { inr } from '@/lib/format';
 import { LocationPicker, type LocationSource } from '@/components/maps/LocationPicker';
 import { AgentPicker } from '@/components/enquiry/AgentPicker';
@@ -61,6 +61,7 @@ export function EnquiryForm({ staff = false }: { staff?: boolean }) {
     securityDeposit: '',
     startDate: addDays(7),
     services: [] as string[],
+    visitType: 'my_agreement' as VisitType,
     visitDate: addDays(1),
     visitSlot: 'morning' as (typeof VISIT_SLOTS)[number],
     instructions: '',
@@ -157,6 +158,7 @@ export function EnquiryForm({ staff = false }: { staff?: boolean }) {
         tenant: { name: f.tenantName, mobile: f.tenantMobile || undefined, address: f.tenantAddress },
         terms: { durationMonths: Number(f.durationMonths), monthlyRent: Number(f.monthlyRent), securityDeposit: Number(f.securityDeposit), startDate: f.startDate },
         requiredServices: f.services,
+        visitType: f.visitType,
         preferredVisit: { date: f.visitDate, slot: f.visitSlot },
         instructions: f.instructions,
         preferredAgentId: agent?.id,
@@ -354,6 +356,9 @@ export function EnquiryForm({ staff = false }: { staff?: boolean }) {
           </Card>
           <Card title="Preferred visit">
             <div className="grid gap-4 sm:grid-cols-2">
+              <Select label="Visit type" value={f.visitType} onChange={(e) => set({ visitType: e.target.value as VisitType })}>
+                {VISIT_TYPES.map((v) => <option key={v} value={v}>{VISIT_TYPE_LABELS[v]}</option>)}
+              </Select>
               <Input label="Date" required type="date" min={today()} value={f.visitDate} onChange={(e) => set({ visitDate: e.target.value })} error={errors.visitDate} />
               <Select label="Time slot" value={f.visitSlot} onChange={(e) => set({ visitSlot: e.target.value as typeof f.visitSlot })}>
                 {VISIT_SLOTS.map((s) => (

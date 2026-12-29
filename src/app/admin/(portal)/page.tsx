@@ -2,11 +2,12 @@
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ArrowRight, Bell, CalendarDays, ChartColumn, ChevronRight, CircleCheck, CircleX, Clock, FileCheck2, FilePen, FileText, HandCoins, IndianRupee, Plus, ReceiptText, Target, UserPlus, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, CalendarDays, ChevronRight, CircleCheck, CircleX, Clock, FileCheck2, FileText, HandCoins, IndianRupee, Plus, ReceiptText, Target, Wallet } from 'lucide-react';
 import { useApi } from '@/lib/client/hooks';
 import { inr } from '@/lib/format';
 import type { LatLng } from '@/lib/geo';
 import { useCan } from '@/components/admin/AdminContext';
+import { OperationsOverview } from '@/components/admin/OperationsOverview';
 import { StatusDonut } from '@/components/admin/StatusDonut';
 import { TrendChart, type TrendPoint } from '@/components/admin/TrendChart';
 import { MapLegend, MapView } from '@/components/maps/MapView';
@@ -71,19 +72,12 @@ export default function AdminDashboard() {
   const [days, setDays] = useState('30');
   const { data, error, loading, reload } = useApi<Dash>(`/api/admin/dashboard?days=${days}`, { pollMs: 30_000 });
 
-  const actions = [
-    { href: '/admin/enquiries?statusGroup=open', label: 'Assign Jobs', icon: UserPlus, show: can('enquiries.view') },
-    { href: '/admin/enquiries?status=in_progress', label: 'Create Draft', icon: FilePen, show: can('enquiries.manage') },
-    { href: '/admin/reports', label: 'Generate Report', icon: ChartColumn, show: can('reports.view') },
-    { href: '/admin/renewals', label: 'Send Reminder', icon: Bell, show: can('enquiries.manage') },
-  ].filter((a) => a.show);
-
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <OperationsOverview />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
         <div>
-          <h1 className="text-2xl font-extrabold sm:text-3xl">Hello, Admin! 👋</h1>
-          <p className="mt-0.5 text-sm text-slate-600">Legalwing Rent Agreement Operations Overview</p>
+          <h2 className="text-xl font-extrabold">Bookings, Revenue & Live Team</h2>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <label className="relative">
@@ -97,12 +91,12 @@ export default function AdminDashboard() {
           {can('enquiries.manage') && <LinkButton href="/admin/enquiries/new"><Plus className="size-4" /> Create Booking</LinkButton>}
         </div>
       </div>
-      {loading ? <PageSkeleton /> : error || !data ? <ErrorState message={error?.message} onRetry={reload} /> : <Overview data={data} actions={actions} money={can('reports.view')} />}
+      {loading ? <PageSkeleton /> : error || !data ? <ErrorState message={error?.message} onRetry={reload} /> : <Overview data={data} money={can('reports.view')} />}
     </div>
   );
 }
 
-function Overview({ data, actions, money }: { data: Dash; actions: { href: string; label: string; icon: typeof Bell }[]; money: boolean }) {
+function Overview({ data, money }: { data: Dash; money: boolean }) {
   const s = data.stats;
   const located = data.executives.filter((x) => x.location);
   const ops = data.operations;
@@ -130,18 +124,9 @@ function Overview({ data, actions, money }: { data: Dash; actions: { href: strin
         <Kpi label="Total Revenue" value={inr(s.revenue)} icon={<IndianRupee className="size-6" />} tone="violet" change={data.change.revenue} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-[1.6fr_1fr_.75fr]">
-        <Card title="Bookings Trend" className="lg:col-span-2 2xl:col-span-1"><TrendChart data={data.trend} /></Card>
+      <div className="grid gap-4 2xl:grid-cols-[1.6fr_1fr]">
+        <Card title="Bookings Trend"><TrendChart data={data.trend} /></Card>
         <Card title="Booking Status"><StatusDonut counts={data.byStatus} /></Card>
-        <Card title="Quick Actions">
-          <div className="grid grid-cols-2 gap-3">
-            {actions.map((a) => (
-              <Link key={a.href} href={a.href} className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 p-4 text-center text-sm font-medium text-slate-800 transition hover:border-brand-300 hover:bg-brand-50">
-                <a.icon className="size-6 text-brand-600" /> {a.label}
-              </Link>
-            ))}
-          </div>
-        </Card>
       </div>
 
       <div className="grid gap-4 2xl:grid-cols-2">

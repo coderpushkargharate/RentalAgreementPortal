@@ -2,17 +2,17 @@
 
 import { use, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Car, Check, CheckCheck, FileCheck2, PackageCheck, Truck, ClipboardList, ExternalLink, FileSignature, IndianRupee, MapPin, MessageCircle, Phone, PlayCircle, Undo2, X } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Car, Check, FileCheck2, PackageCheck, Truck, ExternalLink, FileSignature, IndianRupee, MapPin, MessageCircle, Navigation, Phone, Undo2, X } from 'lucide-react';
 import { api } from '@/lib/client/api';
 import { useApi } from '@/lib/client/hooks';
 import { isBackOfficeKind, type DeliveryAction } from '@/lib/constants';
-import { AGENT_STATUS_ACTIONS } from '@/lib/enquiry/status';
 import { PROPERTY_TYPE_LABELS, TRACKABLE_STATUSES, VISIT_SLOT_LABELS, type EnquiryStatus, type PropertyType } from '@/lib/constants';
 import type { LatLng } from '@/lib/geo';
 import { date, inr, titleCase } from '@/lib/format';
 import { LiveLocation, shareOnOpen, type LiveLocationHandle } from '@/components/agent/LiveLocation';
-import { AgreementEditor } from '@/components/enquiry/AgreementEditor';
-import { AgreementStages, DocumentList, DocumentUpload, Timeline, TrackingPanel, type ActivityItem, type AgreementInfo, type DocItem } from '@/components/enquiry/parts';
+import { AmountPanel, CallClient, DraftPanel, PortalPanel, ProcessTimeline, SentPanel, Stepper, TravelPanel, stepsDone, type JobView } from '@/components/agent/JobProcess';
+import { AgreementStages, DocumentList, DocumentUpload, Timeline, type ActivityItem, type AgreementInfo, type DocItem } from '@/components/enquiry/parts';
 import { DocButtons, backOfficeDocs, type Delivery } from '@/components/enquiry/delivery';
 import { ScreenHeader } from '@/components/agent/parts';
 import { MapView } from '@/components/maps/MapView';
@@ -30,7 +30,7 @@ type View = {
   terms: { durationMonths: number; monthlyRent: number; securityDeposit: number; startDate: string };
   preferredVisit: { date: string; slot: 'morning' | 'afternoon' | 'evening' };
   requiredServices: string[];
-  pricing?: { items: { code: string; name: string; price: number }[]; total: number };
+  pricing?: JobView['pricing'];
   customer: { name: string; mobile?: string; email?: string };
   customerRole?: string;
   owner?: Party;
@@ -47,14 +47,11 @@ type View = {
   agreement?: AgreementInfo;
   activity?: ActivityItem[];
   delivery: Delivery;
+  field?: JobView['field'];
+  chargeDefaults?: JobView['chargeDefaults'];
+  earning?: number;
+  paidOnline?: boolean;
   timeline?: Partial<Record<'acceptedAt' | 'onTheWayAt' | 'arrivedAt' | 'startedAt' | 'preparedAt' | 'signedAt' | 'completedAt', string>>;
-};
-
-const NEXT_LABEL: Partial<Record<EnquiryStatus, { label: string; icon: typeof Car }>> = {
-  accepted: { label: "I'm on the way", icon: Car },
-  on_the_way: { label: "I've arrived", icon: MapPin },
-  arrived: { label: 'Start service', icon: PlayCircle },
-  signed: { label: 'Mark job completed', icon: CheckCheck },
 };
 
 export default function AgentJob({ params }: { params: Promise<{ id: string }> }) {
@@ -65,6 +62,7 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
   const [busy, setBusy] = useState<string | null>(null);
   const [share, setShare] = useState(true);
   const live = useRef<LiveLocationHandle>(null);
+  const [step, setStep] = useState<number | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [pay, setPay] = useState({ status: 'paid', amount: '', method: 'upi', reference: '' });
   const [stat, setStat] = useState<{ step: 'e_stamped' | 'registered'; reference: string } | null>(null);
@@ -139,8 +137,6 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
   }
 
   /* ----------------------------- Assigned job view ---------------------------- */
-  const next = AGENT_STATUS_ACTIONS[e.status];
-  const nextUi = NEXT_LABEL[e.status];
   const canTrack = TRACKABLE_STATUSES.includes(e.status);
   const editable = ['arrived', 'in_progress', 'agreement_prepared'].includes(e.status) && !['signed', 'e_stamped', 'registered'].includes(e.agreement?.stage || '');
   const canGenerate = ['in_progress', 'agreement_prepared'].includes(e.status);
@@ -148,85 +144,65 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
   const docs = e.documents || [];
   const hasProof = (k: string) => docs.some((d) => d.kind === k);
 
-  async function advance() {
-    if (!next) return;
-    if (next === 'completed') {
-      const r = await confirm({ title: 'Complete this job?', body: 'Confirm the signed agreement is uploaded and the customer has their copy.', confirmLabel: 'Complete job' });
-      if (!r.ok) return;
-    }
-    const ok = await act('status', () => api(`/api/enquiries/${id}/status`, { body: { status: next } }), `Status updated`);
-    if (ok && next === 'on_the_way' && share && !e?.tracking?.active) await live.current?.start();
+  const done = stepsDone(e);
+  const first = done.findIndex((x) => !x);
+  // Accept, call and reach are one travelling screen; amount and submit are one screen too.
+  const auto = first === -1 ? 6 : first < 3 || e.status === 'arrived' ? (e.status === 'accepted' && first === 1 ? 1 : 2) : Math.min(first, 5);
+  const view = step !== null && done[2] && e.status !== 'arrived' ? step : auto;
+
+  async function startTravel() {
+    const ok = await act('status', () => api(`/api/enquiries/${id}/status`, { body: { status: 'on_the_way' } }), 'The client can see you are on the way');
+    if (ok && share && !e?.tracking?.active) await live.current?.start();
   }
 
   return (
     <div className="space-y-4">
-      <ScreenHeader title={e.enquiryId} back="/agent/enquiries" action={<StatusBadge status={e.status} />} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Link href="/agent/enquiries" className="rounded-lg p-1.5 text-brand-600 hover:bg-white" aria-label="Back to my jobs"><ArrowLeft className="size-6" /></Link>
+        <h1 className="text-xl font-bold sm:text-2xl">Job Process – {e.enquiryId}</h1>
+        {done[2] && !closed ? <Badge tone="green"><MapPin className="size-3.5" /> On Site – Reached</Badge> : <StatusBadge status={e.status} />}
+        <p className="ml-auto text-sm text-slate-700">Rent Agreement <span className="mx-2 text-slate-300">|</span> Earning: <strong className="rounded-lg bg-emerald-100 px-2.5 py-1 text-base text-emerald-800">{e.earning ? inr(e.earning) : '—'}</strong></p>
+      </div>
+      {e.status === 'cancelled' ? <Notice tone="red" title="This job was cancelled" /> : <Stepper done={done} view={view} onPick={setStep} />}
 
       {e.delivery.sentAt && e.status !== 'cancelled' && <RegisteredDocs id={e.id} docs={docs} delivery={e.delivery} busy={busy} act={act} />}
 
-      {/* Primary next step — big and thumb-friendly */}
-      {!closed && (
-        <div className="card space-y-3 p-4">
-          {nextUi && next && (
-            <Button size="lg" className="w-full" onClick={advance} loading={busy === 'status'}>
-              <nextUi.icon className="size-5" /> {nextUi.label}
-            </Button>
-          )}
-          {e.status === 'accepted' && !e.tracking?.active && (
-            <label className="flex items-start gap-2.5 text-sm text-slate-700">
-              <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={share} onChange={(x) => setShare(x.target.checked)} />
-              <span>Share my live location with the customer when I start, so they can see how far I am. I can stop it any time.</span>
-            </label>
-          )}
-          {e.status === 'in_progress' && <Notice tone="blue">Verify the documents, complete the agreement details below and generate the agreement PDF.</Notice>}
-          {e.status === 'agreement_prepared' && <Notice tone="blue">Print / share the prepared agreement, get it signed by both parties, then upload the signed copy below.</Notice>}
-          <div className="grid grid-cols-2 gap-2">
-            {e.directionsUrl && (
-              <a href={e.directionsUrl} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100">
-                <ExternalLink className="size-4" /> Navigate
-              </a>
-            )}
-            {e.customer.mobile && (
-              <a href={`tel:+91${e.customer.mobile}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-50 text-[15px] font-semibold text-brand-800 hover:bg-brand-100">
-                <Phone className="size-4" /> Call customer
-              </a>
-            )}
-            {e.customer.mobile && (
-              <a href={`https://wa.me/91${e.customer.mobile}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-[15px] font-semibold text-emerald-800 hover:bg-emerald-100">
-                <MessageCircle className="size-4" /> WhatsApp
-              </a>
-            )}
-          </div>
-          {canTrack && <LiveLocation ref={live} enquiryId={e.id} serverActive={Boolean(e.tracking?.active)} canTrack={canTrack} onChange={reload} />}
-        </div>
-      )}
-
-      <Card>
-        <JobSteps job={e} docsDone={hasProof('owner_id_proof') && hasProof('tenant_id_proof')} />
-      </Card>
-
-      <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          {['accepted', 'on_the_way', 'arrived'].includes(e.status) && e.property.location && (
-            <Card title="Route">
-              <TrackingPanel enquiryId={e.id} property={e.property.location} live={e.tracking?.location || null} trackingActive={Boolean(e.tracking?.active)} updatedAt={e.tracking?.updatedAt} eta={e.eta} directionsUrl={e.directionsUrl} showRoute pollKey={e.tracking?.updatedAt} />
-            </Card>
-          )}
+          <Card title="Request Details">
+            <DL cols={1} items={[['Client', e.customer.name], ['Property', e.property.address], ['Location', `${[e.property.area, e.property.city].filter(Boolean).join(', ')} – ${e.property.pinCode}`], ['Appointment', `${date(e.preferredVisit.date)} · ${VISIT_SLOT_LABELS[e.preferredVisit.slot]}`], ['Draft Status', e.timeline?.preparedAt ? <Badge key="d" tone="green">Draft Ready</Badge> : <Badge key="d" tone="amber">Not Ready</Badge>]]} />
+            {!closed && (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <CallClient job={e} act={act} />
+                {e.directionsUrl && <a href={e.directionsUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-brand-300 bg-white px-4 font-semibold text-brand-800 hover:bg-brand-50"><Navigation className="size-4" /> Open Map</a>}
+                {e.customer.mobile && <a href={`https://wa.me/91${e.customer.mobile}`} target="_blank" rel="noreferrer" className="col-span-2 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-50 font-semibold text-emerald-800 hover:bg-emerald-100"><MessageCircle className="size-4" /> WhatsApp</a>}
+              </div>
+            )}
+            {!closed && e.status === 'accepted' && !e.tracking?.active && (
+              <label className="mt-4 flex items-start gap-2.5 text-sm text-slate-700">
+                <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={share} onChange={(x) => setShare(x.target.checked)} />
+                <span>Share my live location with the client when I start. I can stop it any time.</span>
+              </label>
+            )}
+            {canTrack && !closed && <div className="mt-4"><LiveLocation ref={live} enquiryId={e.id} serverActive={Boolean(e.tracking?.active)} canTrack={canTrack} onChange={reload} /></div>}
+          </Card>
+          <Card title="Process Timeline"><ProcessTimeline job={e} /></Card>
+        </div>
+        <div className="order-first min-w-0 lg:order-none">
+          {e.status === 'completed' ? <SentPanel /> : e.status === 'cancelled' ? null : view <= 2 ? <TravelPanel job={e} act={act} busy={busy} onStart={startTravel} /> : view === 3 ? <DraftPanel job={e} reload={reload} editable={editable} canGenerate={canGenerate} onNext={() => setStep(4)} /> : view === 4 ? <PortalPanel job={e} act={act} busy={busy} reload={reload} onNext={() => setStep(5)} /> : <AmountPanel job={e} act={act} busy={busy} onRecordPayment={() => setPayOpen(true)} onBack={() => setStep(4)} />}
+        </div>
+      </div>
 
-          {['arrived', 'in_progress', 'agreement_prepared', 'signed', 'completed'].includes(e.status) && (
-            <Card title={<span className="flex items-center gap-2"><ClipboardList className="size-4" /> Agreement details</span>}>
-              <AgreementEditor enquiryId={e.id} editable={editable} canGenerate={canGenerate} onChanged={reload} />
-            </Card>
-          )}
-
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <div className="min-w-0 space-y-4">
           <Card title={<span className="flex items-center gap-2"><FileSignature className="size-4" /> Agreement status</span>}>
             <AgreementStages agreement={e.agreement || null} />
-            {!closed && ['agreement_prepared', 'signed'].includes(e.status) && (
+            {e.status === 'signed' && (
               <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
                 <p className="text-sm font-medium">Upload signed agreement / statutory proofs</p>
                 <DocumentUpload
                   enquiryId={e.id}
-                  kinds={e.status === 'agreement_prepared' ? ['signed_agreement'] : ['signed_agreement', 'e_stamp_certificate', 'registration_receipt']}
+                  kinds={['signed_agreement', 'e_stamp_certificate', 'registration_receipt']}
                   onUploaded={reload}
                 />
                 {e.status === 'signed' && (
@@ -283,7 +259,7 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
             />
           </Card>
 
-          <Card title="Payment" action={!closed || e.status === 'completed' ? <Button size="sm" variant="outline" onClick={() => setPayOpen(true)}><IndianRupee className="size-4" /> Record</Button> : undefined}>
+          <Card title="Payment" action={!closed || e.status === 'completed' ? !e.paidOnline && <Button size="sm" variant="outline" onClick={() => setPayOpen(true)}><IndianRupee className="size-4" /> Record</Button> : undefined}>
             <div className="space-y-2 text-sm">
               <p className="flex justify-between"><span className="text-slate-500">Service fee</span><span className="font-semibold">{inr(e.pricing?.total || 0)}</span></p>
               <p className="flex justify-between"><span className="text-slate-500">Status</span><Badge tone={e.payment?.status === 'paid' ? 'green' : 'slate'}>{titleCase(e.payment?.status || 'unpaid')}</Badge></p>
@@ -339,7 +315,7 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
               <Input label="Reference (optional)" placeholder="UPI txn id" value={pay.reference} onChange={(x) => setPay({ ...pay, reference: x.target.value })} />
             </>
           )}
-          <p className="text-xs text-slate-500">Online payments are not integrated; record fees collected in person.</p>
+          <p className="text-xs text-slate-500">Record only money you collected in person. Online payments are recorded automatically.</p>
         </div>
       </Modal>
 
@@ -360,36 +336,6 @@ export default function AgentJob({ params }: { params: Promise<{ id: string }> }
         <p className={cx('mt-2 text-xs text-slate-500')}>Enter the reference exactly as on the official certificate / receipt you uploaded.</p>
       </Modal>
     </div>
-  );
-}
-
-function JobSteps({ job, docsDone }: { job: View; docsDone: boolean }) {
-  if (job.status === 'cancelled') return <Notice tone="red" title="This job was cancelled" />;
-  const t = job.timeline || {};
-  const steps: [string, string | undefined, boolean][] = [
-    ['Job Accepted', t.acceptedAt, true],
-    ['Navigate to Customer', t.onTheWayAt, Boolean(t.onTheWayAt)],
-    ['Reached Customer', t.arrivedAt, Boolean(t.arrivedAt)],
-    ['Document Collection', undefined, docsDone || Boolean(t.preparedAt)],
-    ['Details Verification & Draft', t.preparedAt, Boolean(t.preparedAt)],
-    ['Agreement Signed', t.signedAt, Boolean(t.signedAt)],
-    ['Registration by Back Office', job.delivery.sentAt, Boolean(job.delivery.sentAt)],
-    ['Documents Delivered', job.delivery.deliveredAt, Boolean(job.delivery.deliveredAt)],
-  ];
-  const current = steps.findIndex((s) => !s[2]);
-  return (
-    <ol aria-label="Job progress">
-      {steps.map(([label, at, done], i) => (
-        <li key={label} className="relative flex gap-3 pb-4 last:pb-0" aria-current={i === current ? 'step' : undefined}>
-          {i < steps.length - 1 && <span className={cx('absolute top-6 left-3 h-full w-0.5 -translate-x-1/2', done ? 'bg-emerald-600' : 'bg-slate-200')} aria-hidden />}
-          <span className={cx('relative z-[1] grid size-6 shrink-0 place-items-center rounded-full', done ? 'bg-emerald-600 text-white' : i === current ? 'border-[6px] border-brand-600 bg-white' : 'border-2 border-slate-300 bg-white')}>{done && <Check className="size-3.5" />}</span>
-          <div className="text-sm">
-            <p className={cx('font-semibold', done || i === current ? 'text-slate-900' : 'text-slate-500')}>{label}</p>
-            {(at || i === current) && <p className={cx('text-xs', at ? 'text-slate-500' : 'font-medium text-brand-700')}>{at ? date(at, true) : 'In Progress'}</p>}
-          </div>
-        </li>
-      ))}
-    </ol>
   );
 }
 

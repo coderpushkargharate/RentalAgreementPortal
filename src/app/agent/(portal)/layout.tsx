@@ -8,5 +8,5 @@ export const dynamic = 'force-dynamic';
 export default async function AgentPortalLayout({ children }: { children: ReactNode }) {
   const s = await serverSession();
   if (!s || s.role !== 'agent') redirect('/agent/login');
-  return <AgentShell>{children}</AgentShell>;
+  return <AgentShell name={s.name}>{children}</AgentShell>;
 }

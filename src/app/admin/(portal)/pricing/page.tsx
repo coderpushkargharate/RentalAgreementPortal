@@ -7,8 +7,8 @@ import { useApi } from '@/lib/client/hooks';
 import { inr } from '@/lib/format';
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Input, Modal, PageHeader, Skeleton, Textarea, useUi } from '@/components/ui';
 
-type Item = { id: string; code: string; name: string; description?: string; price: number; priceNote?: string; active: boolean; sortOrder: number };
-const blank = { code: '', name: '', description: '', price: '', priceNote: '', active: true, sortOrder: '0' };
+type Item = { id: string; code: string; name: string; description?: string; price: number; mrp?: number; priceNote?: string; active: boolean; sortOrder: number };
+const blank = { code: '', name: '', description: '', price: '', mrp: '', priceNote: '', active: true, sortOrder: '0' };
 
 export default function Pricing() {
   const { toast } = useUi();
@@ -22,7 +22,7 @@ export default function Pricing() {
     setBusy(true);
     setErrors({});
     const f = edit.f;
-    const body = { name: f.name, description: f.description, price: Number(f.price), priceNote: f.priceNote, active: f.active, sortOrder: Number(f.sortOrder) };
+    const body = { name: f.name, description: f.description, price: Number(f.price), mrp: Number(f.mrp || 0), priceNote: f.priceNote, active: f.active, sortOrder: Number(f.sortOrder) };
     try {
       if (edit.id) await api(`/api/admin/pricing/${edit.id}`, { method: 'PATCH', body });
       else await api('/api/admin/pricing', { body: { ...body, code: f.code } });
@@ -59,11 +59,11 @@ export default function Pricing() {
                   <tr key={p.id}>
                     <td><span className="font-semibold">{p.name}</span><span className="block max-w-md truncate text-xs text-slate-500">{p.description}</span></td>
                     <td><code className="text-xs">{p.code}</code></td>
-                    <td>{inr(p.price)}<span className="block text-xs text-slate-500">{p.priceNote}</span></td>
+                    <td>{inr(p.price)}{p.mrp && p.mrp > p.price ? <s className="ml-1.5 text-xs text-slate-500">{inr(p.mrp)}</s> : null}<span className="block text-xs text-slate-500">{p.priceNote}</span></td>
                     <td><Badge tone={p.active ? 'green' : 'slate'}>{p.active ? 'active' : 'hidden'}</Badge></td>
                     <td>{p.sortOrder}</td>
                     <td className="text-right">
-                      <Button size="sm" variant="ghost" onClick={() => setEdit({ id: p.id, f: { code: p.code, name: p.name, description: p.description || '', price: String(p.price), priceNote: p.priceNote || '', active: p.active, sortOrder: String(p.sortOrder) } })}>
+                      <Button size="sm" variant="ghost" onClick={() => setEdit({ id: p.id, f: { code: p.code, name: p.name, description: p.description || '', price: String(p.price), mrp: p.mrp ? String(p.mrp) : '', priceNote: p.priceNote || '', active: p.active, sortOrder: String(p.sortOrder) } })}>
                         <Pencil className="size-3.5" /> Edit
                       </Button>
                     </td>
@@ -81,6 +81,7 @@ export default function Pricing() {
             <Input label="Name" required value={edit.f.name} onChange={(e) => set({ name: e.target.value })} error={errors.name} />
             <Textarea className="sm:col-span-2" label="Description" value={edit.f.description} onChange={(e) => set({ description: e.target.value })} />
             <Input label="Price (₹)" required type="number" min={0} value={edit.f.price} onChange={(e) => set({ price: e.target.value })} error={errors.price} />
+            <Input label="Original price (₹, optional)" type="number" min={0} hint="Shown struck through. Use only a price you really charged." value={edit.f.mrp} onChange={(e) => set({ mrp: e.target.value })} error={errors.mrp} />
             <Input label="Sort order" type="number" value={edit.f.sortOrder} onChange={(e) => set({ sortOrder: e.target.value })} />
             <Input className="sm:col-span-2" label="Price note" placeholder="e.g. Govt. stamp duty extra at actuals" value={edit.f.priceNote} onChange={(e) => set({ priceNote: e.target.value })} />
             <div className="sm:col-span-2"><Checkbox checked={edit.f.active} onChange={(v) => set({ active: v })} label="Visible to customers" /></div>

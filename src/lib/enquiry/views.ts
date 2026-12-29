@@ -4,7 +4,9 @@ import { AgentProfile } from '@/models/AgentProfile';
 import { User } from '@/models/User';
 import { Activity, Agreement, DocumentFile } from '@/models/misc';
 import { fromPoint, haversineKm, round1, directionsUrl } from '../geo';
-import type { SystemSettings } from '../settings';
+import { getSettings, type SystemSettings } from '../settings';
+import { env } from '../env';
+import { Enquiry } from '@/models/Enquiry';
 import { isBackOfficeKind, type EnquiryStatus } from '../constants';
 
 // What each party may see of an enquiry. These projections are the only way
@@ -70,7 +72,33 @@ function base(e: EnquiryDoc) {
     pricing: e.pricing,
     timeline: e.timeline,
     delivery: e.delivery || {},
+    visitType: e.visitType || 'my_agreement',
+    field: e.field || {},
   };
+}
+
+/** The five milestones shown in the customer's agreement list. Each needs its real date. */
+export function agreementProgress(e: EnquiryDoc) {
+  return {
+    visit: e.timeline?.arrivedAt || null,
+    challan: e.backOffice?.challanAt || null,
+    submitted: e.backOffice?.governmentAt || null,
+    registered: e.backOffice?.registeredAt || null,
+    delivered: e.delivery?.deliveredAt || null,
+  };
+}
+
+export function expectedCommission(e: EnquiryDoc, ratePercent: number) {
+  return Math.round((Math.max(0, (e.pricing?.total || 0) - (e.pricing?.gst || 0)) * ratePercent) / 100);
+}
+
+/** Completed jobs and customers' average rating (never an executive's own entry). */
+async function agentStats(agentId: Types.ObjectId) {
+  const [s] = await Enquiry.aggregate<{ completed: number; rating: number | null }>([
+    { $match: { assignedAgentId: agentId, status: 'completed' } },
+    { $group: { _id: null, completed: { $sum: 1 }, rating: { $avg: { $cond: [{ $eq: ['$feedback.byRole', 'customer'] }, '$feedback.rating', null] } } } },
+  ]);
+  return { completed: s?.completed || 0, rating: s?.rating != null ? Math.round(s.rating * 10) / 10 : null };
 }
 
 async function agentPublic(agentProfileId: Types.ObjectId | null | undefined) {
@@ -98,12 +126,15 @@ export async function customerView(e: EnquiryDoc, settings: SystemSettings) {
     owner: e.owner,
     tenant: e.tenant,
     instructions: e.instructions,
-    payment: { status: e.payment?.status || 'unpaid', amount: e.payment?.amount },
+    payment: { status: e.payment?.status || 'unpaid', amount: e.payment?.amount, method: e.payment?.method, at: e.payment?.recordedAt },
+    onlinePayment: env.razorpay.configured,
+    progress: agreementProgress(e),
     feedback: e.feedback,
     cancellation: e.cancellation,
     agent: a?.user
       ? {
           name: a.user.name,
+          ...(await agentStats(a.profile._id)),
           mobile: showMobile ? a.user.mobile : null,
           email: settings.privacy.showAgentEmail ? a.user.email : null,
           photoUrl: a.profile.photoDocId ? `/api/documents/${a.profile.photoDocId}` : null,
@@ -150,7 +181,8 @@ export async function agentView(e: EnquiryDoc, agentProfileId: string, relation:
       offer: myOffer ? { distanceKm: myOffer.distanceKm, drivingDistanceKm: myOffer.drivingDistanceKm, etaMinutes: myOffer.etaMinutes, expiresAt: myOffer.expiresAt } : null,
     };
   }
-  const profile = await AgentProfile.findById(agentProfileId, { baseLocation: 1, lastLiveLocation: 1 }).lean();
+  const [profile, settings] = await Promise.all([AgentProfile.findById(agentProfileId, { baseLocation: 1, lastLiveLocation: 1, commissionRatePercent: 1 }).lean(), getSettings()]);
+  const rate = profile?.commissionRatePercent ?? settings.commission.defaultRatePercent;
   const from = e.tracking?.active ? fromPoint(e.tracking.location) : profile ? fromPoint(profile.baseLocation) : null;
   return {
     ...base(e),
@@ -162,7 +194,11 @@ export async function agentView(e: EnquiryDoc, agentProfileId: string, relation:
     tenant: e.tenant,
     instructions: e.instructions,
     payment: e.payment,
+    paidOnline: Boolean(e.gateway?.paymentId),
     commission: e.commission,
+    earning: e.commission?.amount ?? expectedCommission(e, rate),
+    chargeDefaults: settings.charges,
+    progress: agreementProgress(e),
     feedback: e.feedback,
     cancellation: e.cancellation,
     tracking: { active: Boolean(e.tracking?.active), location: fromPoint(e.tracking?.location), updatedAt: e.tracking?.updatedAt },
@@ -195,6 +231,7 @@ export async function adminView(e: EnquiryDoc, opts: { canSeeLocation: boolean }
     instructions: e.instructions,
     payment: e.payment,
     commission: e.commission,
+    backOffice: { ...(e.backOffice || {}), stage: e.delivery?.sentAt ? 'completed' : e.backOffice?.stage || 'verify' },
     feedback: e.feedback,
     cancellation: e.cancellation,
     assignment: {
@@ -234,8 +271,13 @@ export function listRow(e: EnquiryDoc) {
     visitDate: e.preferredVisit?.date,
     visitSlot: e.preferredVisit?.slot,
     total: e.pricing?.total || 0,
+    visitType: e.visitType || 'my_agreement',
+    updatedAt: e.updatedAt,
     requiredServices: e.requiredServices,
     paymentStatus: e.payment?.status || 'unpaid',
+    paidAmount: e.payment?.status === 'paid' ? e.payment.amount : undefined,
+    amountShared: Boolean(e.pricing?.sharedAt),
+    progress: agreementProgress(e),
     assignedAgentId: e.assignedAgentId ? String(e.assignedAgentId) : null,
   };
 }

@@ -10,7 +10,7 @@ import { cx } from '../ui';
 
 type Data = { unread: number; items: { id: string; title: string; body: string; link?: string; readAt?: string; createdAt: string }[] };
 
-export function NotificationBell({ align = 'right' }: { align?: 'right' | 'left' }) {
+export function NotificationBell({ align = 'right', light }: { align?: 'right' | 'left'; light?: boolean }) {
   const { data, reload } = useApi<Data>('/api/notifications?limit=15', { pollMs: 30_000 });
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -26,7 +26,7 @@ export function NotificationBell({ align = 'right' }: { align?: 'right' | 'left'
   const unread = data?.unread || 0;
   return (
     <div className="relative" ref={ref}>
-      <button onClick={() => setOpen((o) => !o)} className="relative rounded-xl p-2 text-slate-600 hover:bg-slate-100" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} aria-expanded={open}>
+      <button onClick={() => setOpen((o) => !o)} className={cx('relative rounded-xl p-2', light ? 'text-white hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100')} aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} aria-expanded={open}>
         <Bell className="size-5" />
         {unread > 0 && <span className="absolute top-1 right-1 grid min-w-4 place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{unread > 9 ? '9+' : unread}</span>}
       </button>

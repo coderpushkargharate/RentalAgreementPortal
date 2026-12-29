@@ -63,11 +63,11 @@ export function LoginForm({ portal, onSuccess }: { portal: 'customer' | 'agent' 
 }
 
 /** Customer sign-up with OTP verification when a provider is configured. */
-export function RegisterForm({ onSuccess, compact }: { onSuccess?: () => void; compact?: boolean }) {
+export function RegisterForm({ onSuccess, compact, defaults }: { onSuccess?: () => void; compact?: boolean; defaults?: { name: string; mobile: string } }) {
   const router = useRouter();
   const params = useSearchParams();
   const [otpRequired, setOtpRequired] = useState<boolean | null>(null);
-  const [f, setF] = useState({ name: '', mobile: '', email: '', password: '' });
+  const [f, setF] = useState({ name: defaults?.name || '', mobile: defaults?.mobile || '', email: '', password: '' });
   const [otp, setOtp] = useState({ sent: false, code: '', proof: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

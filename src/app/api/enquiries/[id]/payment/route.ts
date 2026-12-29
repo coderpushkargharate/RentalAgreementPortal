@@ -14,7 +14,7 @@ const Body = z.object({
   reference: z.string().trim().max(120).optional(),
 });
 
-// Record the service fee collected offline (no online payment gateway is integrated).
+// Record the service fee collected in person (online payments: ../pay).
 export const POST = route<{ id: string }>(async (req, { id }) => {
   const actor = await requireUser(req, ['agent', 'admin']);
   const body = await parseJson(req, Body);
@@ -22,10 +22,12 @@ export const POST = route<{ id: string }>(async (req, { id }) => {
   if (relation === 'admin' ? !hasPermission(actor.adminRole, 'enquiries.manage') : relation !== 'assigned_agent') throw forbidden();
   if (enq.status === 'cancelled') throw conflict('This enquiry is cancelled.');
   if (relation === 'assigned_agent' && body.status === 'waived') throw forbidden('Only admins can waive the fee.');
+  // Money received through the payment gateway is not the executive's to change.
+  if (relation === 'assigned_agent' && enq.gateway?.paymentId) throw conflict('The customer paid online. Contact the office to correct this.');
   const amount = body.status === 'paid' ? (body.amount ?? enq.pricing?.total ?? 0) : undefined;
   // Completed jobs already have a commission: keep its rate and apply it to the recorded fee.
   const rate = enq.status === 'completed' ? enq.commission?.ratePercent : undefined;
-  const commission = rate != null ? { 'commission.amount': Math.round(((amount ?? enq.pricing?.total ?? 0) * rate) / 100) } : {};
+  const commission = rate != null ? { 'commission.amount': Math.round((Math.max(0, (amount ?? enq.pricing?.total ?? 0) - (enq.pricing?.gst || 0)) * rate) / 100) } : {};
   await Enquiry.updateOne(
     { _id: enq._id },
     { $set: { ...commission, payment: { status: body.status, amount, method: body.method, reference: body.reference, recordedAt: new Date(), recordedBy: actor.id } } },

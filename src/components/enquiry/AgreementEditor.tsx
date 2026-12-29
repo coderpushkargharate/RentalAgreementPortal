@@ -9,7 +9,7 @@ import { Badge, Button, Input, Notice, Select, Skeleton, Textarea, useUi } from 
 type Details = Record<string, string | number | undefined>;
 type Template = { id: string; name: string; version: number; legalReviewStatus: string; isDefault?: boolean; state?: string };
 
-const NUMERIC = new Set(['ownerAge', 'tenantAge', 'monthlyRent', 'securityDeposit', 'durationMonths', 'rentDueDay', 'noticePeriodDays', 'lockInMonths', 'escalationPercent']);
+const NUMERIC = new Set(['ownerAge', 'tenantAge', 'monthlyRent', 'securityDeposit', 'durationMonths', 'rentDueDay', 'noticePeriodDays', 'lockInMonths', 'escalationPercent', 'maintenanceAmount']);
 
 function toForm(d: Record<string, unknown>): Details {
   const out: Details = {};
@@ -119,6 +119,7 @@ export function AgreementEditor({ enquiryId, editable, canGenerate, onChanged }:
           <Input label="Notice period (days)" type="number" value={v('noticePeriodDays')} onChange={set('noticePeriodDays')} />
           <Input label="Lock-in (months)" type="number" value={v('lockInMonths')} onChange={set('lockInMonths')} />
           <Input label="Rent escalation (%)" type="number" value={v('escalationPercent')} onChange={set('escalationPercent')} />
+          <Input label="Maintenance (₹ / month)" type="number" value={v('maintenanceAmount')} onChange={set('maintenanceAmount')} error={errors.maintenanceAmount} />
           <Select label="Maintenance paid by" value={v('maintenanceBy')} onChange={set('maintenanceBy')}>
             <option value="">—</option>
             <option value="owner">Owner</option>

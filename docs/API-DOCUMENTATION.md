@@ -31,7 +31,7 @@ All endpoints are Next.js route handlers under `src/app/api/`.
 | public | Anyone, no sign-in needed. |
 | signed in | Any role. |
 | customer / agent / admin | That role only. |
-| `perm` | An admin with that permission (see `src/lib/auth/permissions.ts`): **super_admin** has all permissions; **manager** has all except `users.manage` and `settings.manage`; **support** is read-only (dashboard, enquiries, agents, customers, documents, notifications). |
+| `perm` | An admin with that permission (see `src/lib/auth/permissions.ts`): **super_admin** has all permissions; **manager** has all except `users.manage` and `settings.manage`; **back_office** runs the registration queue only (`backoffice.manage`, plus viewing bookings, customers and documents); **support** is read-only (dashboard, enquiries, agents, customers, documents, notifications). |
 | *relation* | Decided per enquiry: the owning customer, the assigned agent, an offered agent (limited view only), or an admin. |
 
 ## Public & system
@@ -139,6 +139,29 @@ All endpoints below require an admin with the listed permission.
 | GET, PATCH | `/api/admin/payouts`, `/api/admin/payouts/{id}` | agents.manage — `{status: paid, reference}` or `{status: rejected, note}`. Records a payout; no money is moved. |
 | GET, POST | `/api/admin/renewals?window=7\|15\|30\|90\|expired`, `/api/admin/renewals/{id}/remind` | expiring agreements / send reminder |
 | GET | `/api/admin/areas` | bookings and agent coverage by PIN code |
+
+## Drafts, charges, registration queue and staff records
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET, POST | `/api/drafts` | signed in (own drafts) | POST multipart: `data` {source: image\|voice\|manual, fields, transcript?, read?} + `file` for images. 30/h |
+| GET, PATCH, DELETE | `/api/drafts/{id}` | owner | Not editable once it is part of a booking (`draftId` on `POST /api/enquiries`) |
+| POST | `/api/drafts/parse` | signed in | `{text, smart}` → fields from a spoken sentence |
+| POST | `/api/enquiries/{id}/field` | assigned agent | `{action: client_called\|portal_done\|biometric_done, reference?}`. `portal_done` needs the portal's application number |
+| POST | `/api/enquiries/{id}/charges` | assigned agent | `{items: [{name, price}], gstPercent}`. Totals are computed on the server and shown to the customer; refused once paid |
+| POST | `/api/enquiries/{id}/submit` | assigned agent | Signed job with a shared amount → completed, in the registration queue |
+| POST | `/api/enquiries/{id}/pay`, `/pay/verify` | owning customer | Razorpay order / confirmation. `409` when not configured |
+| POST | `/api/enquiries/{id}/back-office` | `backoffice.manage` | `{action}`: save_checks, forward_to_challan, save_challan, submit_government, raise_query, resolve_query, follow_up, complete. In order only; `complete` needs both documents |
+| GET | `/api/admin/back-office?stage=&q=&due=1` | `backoffice.manage` | Queue and counts per stage |
+| GET | `/api/admin/overview?period=today\|week\|month\|last_month&city=&agentId=` | `dashboard.view` | Dashboard cards, visit types, pipeline, team |
+| GET, POST, DELETE | `/api/admin/expenses?month=`, `/{id}` | `expenses.manage` | Expense book |
+| GET, PUT | `/api/admin/agents/{id}/hr` | `agents.manage` | Employment, KYC (last 4 only), bank (last 4 only), assets, performance, history |
+| POST | `/api/admin/agents/{id}/files` | `agents.manage` | Personnel document, replaces the earlier one of that kind |
+| GET, POST | `/api/admin/agents/{id}/attendance` | `agents.manage` | Month view / `{day, leave, note?}` |
+| GET | `/api/agent/attendance?month=` | agent | Own hours |
+| GET | `/api/account/overview?period=`, `/api/account/documents` | customer | Customer dashboard |
+
+`POST /{id}/status` also accepts `lat, lng` with `arrived`: the distance to the property is stored and marked *verified* when close enough. Arrival without GPS is still accepted, unmarked.
 
 ## Back office and agent app
 

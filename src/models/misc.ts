@@ -1,5 +1,5 @@
 import { Schema, model, models, type InferSchemaType, type Model } from 'mongoose';
-import { AGREEMENT_STAGES, CHANNELS, DOCUMENT_KINDS, NOTIFICATION_EVENTS } from '@/lib/constants';
+import { AGREEMENT_STAGES, CHANNELS, DOCUMENT_KINDS, EXECUTIVE_DOC_KINDS, EXPENSE_CATEGORIES, NOTIFICATION_EVENTS } from '@/lib/constants';
 
 /* ------------------------------ Activity log ------------------------------ */
 // Per-enquiry history shown to customers (filtered), agents and admins.
@@ -41,7 +41,7 @@ const DocumentSchema = new Schema(
   {
     enquiryId: { type: Schema.Types.ObjectId, ref: 'Enquiry', index: true },
     ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', index: true }, // e.g. agent profile photo
-    kind: { type: String, enum: [...DOCUMENT_KINDS, 'agent_photo'], required: true },
+    kind: { type: String, enum: [...DOCUMENT_KINDS, ...EXECUTIVE_DOC_KINDS, 'agent_photo'], required: true },
     originalName: { type: String, required: true, maxlength: 200 },
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true },
@@ -136,6 +136,7 @@ const AgreementSchema = new Schema(
       noticePeriodDays: Number,
       lockInMonths: Number,
       escalationPercent: Number,
+      maintenanceAmount: Number,
       maintenanceBy: { type: String, enum: ['owner', 'tenant', 'shared'] },
       permittedUse: String,
       additionalTerms: { type: String, maxlength: 5000 },
@@ -171,6 +172,7 @@ const PricingSchema = new Schema(
     name: { type: String, required: true, trim: true, maxlength: 120 },
     description: { type: String, maxlength: 500 },
     price: { type: Number, required: true, min: 0 },
+    mrp: { type: Number, min: 0 }, // optional list price, shown struck through when higher
     // Government charges (stamp duty, registration fee) vary by rent & state;
     // mark such lines as "starting from" so the customer is not misled.
     priceNote: { type: String, maxlength: 200 },
@@ -202,6 +204,59 @@ PayoutSchema.index({ agentId: 1, createdAt: -1 });
 // At most one open request per agent, so a balance can never be requested twice.
 PayoutSchema.index({ agentId: 1 }, { name: 'one_open_request', unique: true, partialFilterExpression: { status: 'requested' } });
 export const Payout: Model<InferSchemaType<typeof PayoutSchema>> = models.Payout || model('Payout', PayoutSchema);
+
+/* --------------------------------- Drafts --------------------------------- */
+// Agreement details captured from a document, by voice or by typing, before
+// (or during) a visit. Applied to an enquiry's agreement when it is used.
+const DraftSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    role: { type: String, enum: ['customer', 'agent', 'admin'], required: true },
+    source: { type: String, enum: ['image', 'voice', 'manual'], required: true },
+    fields: { type: Schema.Types.Mixed, default: {} }, // validated by lib/drafts/fields.ts
+    transcript: { type: String, maxlength: 5000 },
+    documentId: { type: Schema.Types.ObjectId, ref: 'Document' },
+    enquiryId: { type: Schema.Types.ObjectId, ref: 'Enquiry' }, // set once used
+    deletedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+DraftSchema.index({ userId: 1, createdAt: -1 });
+export const Draft: Model<InferSchemaType<typeof DraftSchema>> = models.Draft || model('Draft', DraftSchema);
+
+/* ------------------------------- Attendance ------------------------------- */
+// One row per executive and India-time day. Hours come from the Online switch.
+const AttendanceSchema = new Schema(
+  {
+    agentId: { type: Schema.Types.ObjectId, ref: 'AgentProfile', required: true },
+    day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+    status: { type: String, enum: ['present', 'leave'], default: 'present' },
+    firstInAt: Date,
+    lastOutAt: Date,
+    openSince: { type: Date, default: null },
+    minutes: { type: Number, default: 0 },
+    note: { type: String, maxlength: 300 },
+  },
+  { timestamps: true },
+);
+AttendanceSchema.index({ agentId: 1, day: 1 }, { unique: true });
+AttendanceSchema.index({ day: 1, status: 1 });
+export const Attendance: Model<InferSchemaType<typeof AttendanceSchema>> = models.Attendance || model('Attendance', AttendanceSchema);
+
+/* -------------------------------- Expenses -------------------------------- */
+const ExpenseSchema = new Schema(
+  {
+    day: { type: Date, required: true, index: true },
+    category: { type: String, enum: EXPENSE_CATEGORIES, required: true },
+    amount: { type: Number, required: true, min: 1 },
+    note: { type: String, trim: true, maxlength: 300 },
+    agentId: { type: Schema.Types.ObjectId, ref: 'AgentProfile' },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    deletedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+export const Expense: Model<InferSchemaType<typeof ExpenseSchema>> = models.Expense || model('Expense', ExpenseSchema);
 
 /* ---------------------------------- OTPs ---------------------------------- */
 const OtpSchema = new Schema(

@@ -20,6 +20,8 @@ function integrations() {
     otp: otpProviderReady() ? env.otpChannel : null,
     storage: env.storage.driver,
     cron: Boolean(env.cronSecret),
+    razorpay: env.razorpay.configured,
+    draftAi: Boolean(env.anthropicKey),
   };
 }
 

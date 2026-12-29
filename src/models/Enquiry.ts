@@ -1,5 +1,5 @@
 import { Schema, model, models, type Model, type Types } from 'mongoose';
-import { ENQUIRY_STATUSES, PROPERTY_TYPES, VISIT_SLOTS } from '@/lib/constants';
+import { BACK_OFFICE_STAGES, ENQUIRY_STATUSES, PROPERTY_TYPES, VISIT_SLOTS, VISIT_TYPES, type BackOfficeCheck, type BackOfficeStage } from '@/lib/constants';
 
 const PointSchema = new Schema(
   {
@@ -66,6 +66,8 @@ const EnquirySchema = new Schema(
       slot: { type: String, enum: VISIT_SLOTS, required: true },
     },
     instructions: { type: String, trim: true, maxlength: 2000 },
+    visitType: { type: String, enum: VISIT_TYPES, default: 'my_agreement' },
+    draftId: { type: Schema.Types.ObjectId, ref: 'Draft' },
     status: { type: String, enum: ENQUIRY_STATUSES, required: true, default: 'pending_assignment', index: true },
     assignedAgentId: { type: Schema.Types.ObjectId, ref: 'AgentProfile', default: null, index: true },
     assignedAt: Date,
@@ -101,6 +103,11 @@ const EnquirySchema = new Schema(
     pricing: {
       items: [{ code: String, name: String, price: Number, _id: false }],
       total: { type: Number, default: 0 },
+      mrp: Number, // struck-through list price, only when higher than the total
+      // Set once the executive prepares the final amount at the visit.
+      gstPercent: Number,
+      gst: Number, // already included in total
+      sharedAt: Date, // visible to the customer as "to pay" from here on
     },
     payment: {
       status: { type: String, enum: ['unpaid', 'paid', 'waived'], default: 'unpaid' },
@@ -109,6 +116,13 @@ const EnquirySchema = new Schema(
       reference: { type: String, maxlength: 120 },
       recordedAt: Date,
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    },
+    // Online payment (Razorpay). paymentId is set only after the signature is verified.
+    gateway: {
+      orderId: String,
+      amount: Number,
+      createdAt: Date,
+      paymentId: String,
     },
     commission: {
       ratePercent: Number,
@@ -135,6 +149,35 @@ const EnquirySchema = new Schema(
       completedAt: Date,
       cancelledAt: Date,
     },
+    // What the executive records on site, beyond the status.
+    field: {
+      clientCalledAt: Date,
+      arrivalGps: { distanceM: Number, verified: Boolean },
+      portalAt: Date,
+      portalReference: { type: String, maxlength: 80 },
+      biometricAt: Date,
+    },
+    // Registration work after hand-over (lib/enquiry/back-office.ts).
+    backOffice: {
+      submittedAt: Date,
+      stage: { type: String, enum: BACK_OFFICE_STAGES },
+      checks: { terms: Boolean, kyc: Boolean, property: Boolean, draft: Boolean, documents: Boolean },
+      verifiedAt: Date,
+      grn: { type: String, maxlength: 60 },
+      challanDate: Date,
+      challanAmount: Number,
+      dscNumber: { type: String, maxlength: 80 },
+      dscDate: Date,
+      challanAt: Date,
+      governmentReference: { type: String, maxlength: 80 },
+      governmentAt: Date,
+      queries: { type: [{ text: String, raisedAt: Date, reply: String, resolvedAt: Date, _id: false }], default: undefined },
+      followUps: { type: [{ note: String, at: Date, _id: false }], default: undefined },
+      nextFollowUpAt: Date,
+      registeredAt: Date,
+      completedAt: Date,
+      updatedAt: Date,
+    },
     // Challan + registered agreement hand-over: back office -> agent -> customer.
     delivery: {
       sentAt: Date,
@@ -155,6 +198,7 @@ EnquirySchema.index({ 'property.city': 1 });
 EnquirySchema.index({ 'customer.mobile': 1 });
 EnquirySchema.index({ 'assignment.offers.agentId': 1, status: 1 });
 EnquirySchema.index({ createdAt: -1 });
+EnquirySchema.index({ 'backOffice.stage': 1, 'backOffice.updatedAt': -1 });
 
 type Point = { type: 'Point'; coordinates: number[] };
 type Party = { name?: string; mobile?: string; email?: string; address?: string };
@@ -169,6 +213,27 @@ export interface Offer {
   response: 'pending' | 'accepted' | 'rejected' | 'expired' | 'withdrawn';
   respondedAt?: Date;
   reason?: string;
+}
+
+export interface BackOfficeDoc {
+  submittedAt?: Date;
+  stage?: BackOfficeStage;
+  checks?: Partial<Record<BackOfficeCheck, boolean>>;
+  verifiedAt?: Date;
+  grn?: string;
+  challanDate?: Date;
+  challanAmount?: number;
+  dscNumber?: string;
+  dscDate?: Date;
+  challanAt?: Date;
+  governmentReference?: string;
+  governmentAt?: Date;
+  queries?: { text: string; raisedAt: Date; reply?: string; resolvedAt?: Date }[];
+  followUps?: { note: string; at: Date }[];
+  nextFollowUpAt?: Date;
+  registeredAt?: Date;
+  completedAt?: Date;
+  updatedAt?: Date;
 }
 
 /** Plain (lean) shape of an enquiry document. */
@@ -211,7 +276,12 @@ export interface EnquiryDoc {
   };
   eta?: { minutes?: number; distanceKm?: number; source?: string; computedAt?: Date };
   tracking?: { active?: boolean; startedAt?: Date; stoppedAt?: Date; location?: Point; accuracyM?: number; updatedAt?: Date };
-  pricing?: { items: { code: string; name: string; price: number }[]; total: number };
+  visitType?: string;
+  draftId?: Types.ObjectId;
+  pricing?: { items: { code: string; name: string; price: number }[]; total: number; mrp?: number; gstPercent?: number; gst?: number; sharedAt?: Date };
+  gateway?: { orderId?: string; amount?: number; createdAt?: Date; paymentId?: string };
+  field?: { clientCalledAt?: Date; arrivalGps?: { distanceM?: number; verified?: boolean }; portalAt?: Date; portalReference?: string; biometricAt?: Date };
+  backOffice?: BackOfficeDoc;
   payment?: { status?: string; amount?: number; method?: string; reference?: string; recordedAt?: Date; recordedBy?: Types.ObjectId };
   commission?: { ratePercent?: number; amount?: number };
   feedback?: { rating?: number; comment?: string; byRole?: string; at?: Date };

@@ -28,6 +28,7 @@ const ListQ = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.enum(ENQUIRY_STATUSES).optional(),
   statusGroup: z.enum(['open', 'active', 'closed', 'back_office']).optional(),
+  payment: z.enum(['paid', 'pending', 'unpaid', 'waived']).optional(),
   city: z.string().trim().max(100).optional(),
   area: z.string().trim().max(100).optional(),
   pinCode: z.string().regex(/^\d{6}$/).optional(),
@@ -63,6 +64,8 @@ export const GET = route(async (req) => {
   else if (q.statusGroup) filter.status = { $in: GROUPS[q.statusGroup] };
   // Signed / completed work whose challan + registered agreement still has to be sent.
   if (q.statusGroup === 'back_office' && !q.status) filter['delivery.sentAt'] = null;
+  if (q.payment === 'pending') Object.assign(filter, { 'payment.status': 'unpaid', 'pricing.sharedAt': { $ne: null } });
+  else if (q.payment) filter['payment.status'] = q.payment;
   if (q.city) filter['property.city'] = new RegExp(`^${escapeRegex(q.city)}`, 'i');
   if (q.area) filter['property.area'] = new RegExp(escapeRegex(q.area), 'i');
   if (q.pinCode) filter['property.pinCode'] = q.pinCode;

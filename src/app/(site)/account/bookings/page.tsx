@@ -13,12 +13,12 @@ type List = { items: Row[]; total: number; page: number; pageSize: number };
 
 const TABS = [
   { key: '', label: 'All' },
-  { key: 'open', label: 'Finding agent' },
+  { key: 'open', label: 'Finding executive' },
   { key: 'active', label: 'In progress' },
   { key: 'closed', label: 'Completed / cancelled' },
 ];
 
-export default function MyEnquiries() {
+export default function Bookings() {
   const [tab, setTab] = useState('');
   const [page, setPage] = useState(1);
   const { data, error, loading, reload } = useApi<List>(`/api/enquiries?page=${page}&pageSize=10${tab ? `&statusGroup=${tab}` : ''}`, { pollMs: 30_000 });
@@ -26,11 +26,11 @@ export default function MyEnquiries() {
   return (
     <>
       <PageHeader
-        title="My enquiries"
-        subtitle="Track agent visits, download agreements and see your history."
+        title="Bookings"
+        subtitle="Your appointments, their time and current status."
         actions={
           <LinkButton href="/enquiry/new">
-            <Plus className="size-4" /> New enquiry
+            <Plus className="size-4" /> New booking
           </LinkButton>
         }
       />
@@ -60,7 +60,7 @@ export default function MyEnquiries() {
         ) : error ? (
           <ErrorState message={error.message} onRetry={reload} />
         ) : !data?.items.length ? (
-          <EmptyState title="No enquiries here yet" body="Book a visit and a verified agent near you will prepare your agreement." action={<LinkButton href="/enquiry/new">Book a visit</LinkButton>} />
+          <EmptyState title="No bookings here yet" body="Book a visit and a verified executive near you will prepare your agreement." action={<LinkButton href="/enquiry/new">Book a visit</LinkButton>} />
         ) : (
           <ul className="divide-y divide-slate-100">
             {data.items.map((e) => (

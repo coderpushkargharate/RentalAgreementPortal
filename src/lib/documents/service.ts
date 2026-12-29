@@ -10,7 +10,9 @@ import { loadForActor, transition } from '../enquiry/service';
 import { logActivity } from '../enquiry/activity';
 import { putFile, getFile } from './storage';
 import { validateUpload, UploadError, type AllowedExt } from './validate';
-import { BACK_OFFICE_KINDS, BACK_OFFICE_MAX_MB, BACK_OFFICE_STATUSES, isBackOfficeKind, type DocumentKind, type EnquiryStatus } from '../constants';
+import { BACK_OFFICE_KINDS, BACK_OFFICE_MAX_MB, BACK_OFFICE_STATUSES, EXECUTIVE_DOC_KINDS, isBackOfficeKind, type DocumentKind, type EnquiryStatus, type ExecutiveDocKind } from '../constants';
+
+const isExecutiveKind = (k: string) => (EXECUTIVE_DOC_KINDS as readonly string[]).includes(k);
 
 // Who may upload which kind of document on an enquiry.
 const CUSTOMER_KINDS: DocumentKind[] = ['owner_id_proof', 'tenant_id_proof', 'property_proof', 'photo', 'other'];
@@ -21,7 +23,8 @@ export async function uploadEnquiryDocument(enquiryId: string, actor: Actor, fil
   if (relation === 'offered_agent') throw forbidden('Accept the enquiry before uploading documents.');
   if (relation === 'customer' && !CUSTOMER_KINDS.includes(kind)) throw forbidden('Customers cannot upload this document type.');
   if (relation === 'assigned_agent' && !AGENT_KINDS.includes(kind)) throw forbidden('Agents cannot upload this document type.');
-  if (relation === 'admin' && !hasPermission(actor.adminRole, 'enquiries.manage')) throw forbidden();
+  const canUpload = hasPermission(actor.adminRole, 'enquiries.manage') || (isBackOfficeKind(kind) && hasPermission(actor.adminRole, 'backoffice.manage'));
+  if (relation === 'admin' && !canUpload) throw forbidden();
   if (['cancelled'].includes(enq.status)) throw conflict('This enquiry is cancelled.');
   if (relation === 'customer' && enq.status === 'completed') throw conflict('This enquiry is already completed.');
 
@@ -85,6 +88,32 @@ export async function backOfficeDocsReady(enquiryId: Types.ObjectId): Promise<bo
   return kinds.length === BACK_OFFICE_KINDS.length;
 }
 
+/** Store a file that belongs to a person rather than a booking (draft source, personnel paper). */
+export async function uploadOwnedDocument(owner: string, by: Actor, file: File, kind: ExecutiveDocKind | 'other', folder: string) {
+  const settings = await getSettings();
+  let v;
+  try {
+    v = await validateUpload(file, { maxMb: settings.uploads.maxSizeMb });
+  } catch (e) {
+    if (e instanceof UploadError) throw badRequest(e.message);
+    throw e;
+  }
+  const stored = await putFile(v.buf, v.ext, v.mimeType, folder);
+  const doc = await DocumentFile.create({
+    ownerUserId: owner,
+    kind,
+    originalName: v.name,
+    mimeType: v.mimeType,
+    sizeBytes: v.buf.length,
+    sha256: createHash('sha256').update(v.buf).digest('hex'),
+    storageDriver: stored.driver,
+    storageKey: stored.key,
+    uploadedBy: by.id,
+    uploadedByRole: by.role,
+  });
+  return { id: doc._id, name: v.name, buf: v.buf, mimeType: v.mimeType };
+}
+
 export async function uploadAgentPhoto(userId: string, file: File) {
   let v;
   try {
@@ -117,7 +146,10 @@ export async function readDocument(id: string, actor: Actor) {
   if (doc.kind === 'agent_photo') {
     // Agent profile photos are visible to signed-in users (shown on the customer's enquiry page).
   } else if (actor.role === 'admin') {
-    if (!hasPermission(actor.adminRole, 'documents.view')) throw notFound();
+    // Personnel papers need access to executives, not just to booking documents.
+    if (!hasPermission(actor.adminRole, isExecutiveKind(doc.kind) ? 'agents.manage' : 'documents.view')) throw notFound();
+  } else if (!doc.enquiryId && doc.ownerUserId && String(doc.ownerUserId) === actor.id) {
+    // Their own draft paper or personnel document.
   } else {
     if (!doc.enquiryId) throw notFound();
     const { relation, enq } = await loadForActor(String(doc.enquiryId), actor).catch(() => ({ relation: null, enq: null }));
@@ -135,7 +167,7 @@ export async function softDeleteDocument(id: string, actor: Actor) {
   if (!doc) throw notFound();
   if (actor.role === 'admin') {
     // Read-only staff (support) may view documents but never remove them.
-    if (!hasPermission(actor.adminRole, 'enquiries.manage')) throw forbidden();
+    if (!hasPermission(actor.adminRole, isExecutiveKind(doc.kind) ? 'agents.manage' : 'enquiries.manage')) throw forbidden();
   } else {
     // Uploaders may remove their own supporting documents while the visit is still open.
     if (String(doc.uploadedBy) !== actor.id || ['prepared_agreement', 'signed_agreement'].includes(doc.kind)) throw forbidden();

@@ -9,6 +9,7 @@ const Patch = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().trim().max(500).optional(),
   price: z.coerce.number().min(0).max(1_000_000).optional(),
+  mrp: z.coerce.number().min(0).max(1_000_000).optional(),
   priceNote: z.string().trim().max(200).optional(),
   active: z.boolean().optional(),
   sortOrder: z.coerce.number().int().min(0).max(1000).optional(),

@@ -7,6 +7,7 @@ export const PERMISSIONS = [
   'dashboard.view',
   'enquiries.view',
   'enquiries.manage', // assign, cancel, change status
+  'backoffice.manage', // registration queue: verify, challan, government submission, send out
   'agents.view',
   'agents.manage', // create, edit, verify, delete, commission
   'agents.location', // see consented live location
@@ -18,6 +19,7 @@ export const PERMISSIONS = [
   'notifications.view',
   'notifications.manage',
   'reports.view',
+  'expenses.manage',
   'users.manage',
   'content.manage',
   'settings.manage',
@@ -31,6 +33,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'dashboard.view',
     'enquiries.view',
     'enquiries.manage',
+    'backoffice.manage',
     'agents.view',
     'agents.manage',
     'agents.location',
@@ -42,9 +45,11 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'notifications.view',
     'notifications.manage',
     'reports.view',
+    'expenses.manage',
     'content.manage',
     'audit.view',
   ],
+  back_office: ['dashboard.view', 'enquiries.view', 'backoffice.manage', 'customers.view', 'documents.view', 'notifications.view'],
   support: ['dashboard.view', 'enquiries.view', 'agents.view', 'customers.view', 'documents.view', 'notifications.view'],
 };
 

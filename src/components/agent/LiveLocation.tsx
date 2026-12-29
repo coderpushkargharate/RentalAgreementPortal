@@ -212,7 +212,7 @@ export function LiveLocation({ ref, enquiryId, serverActive, canTrack, onChange 
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {serverActive && !sending && (
             <Button
               size="sm"

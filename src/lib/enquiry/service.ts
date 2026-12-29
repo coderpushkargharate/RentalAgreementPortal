@@ -1,11 +1,11 @@
 import { Types } from 'mongoose';
 import { Enquiry, type EnquiryDoc } from '@/models/Enquiry';
-import { Counter, ServicePricing, DocumentFile, Agreement } from '@/models/misc';
+import { Counter, ServicePricing, DocumentFile, Agreement, Draft } from '@/models/misc';
 import { AgentProfile } from '@/models/AgentProfile';
 import { User } from '@/models/User';
 import type { Actor } from '../auth/guard';
 import type { EnquiryCreateInput } from '../validation';
-import { toPoint } from '../geo';
+import { fromPoint, haversineKm, toPoint, type LatLng } from '../geo';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../http';
 import { getSettings } from '../settings';
 import { logActivity } from './activity';
@@ -35,6 +35,9 @@ export async function createEnquiry(actor: Actor, input: EnquiryCreateInput): Pr
   if (services.length !== codes.length) throw badRequest('One or more selected services are no longer available. Please refresh.');
   const items = services.map((s) => ({ code: s.code, name: s.name, price: s.price }));
   const total = items.reduce((sum, i) => sum + i.price, 0);
+  const mrp = services.reduce((sum, s) => sum + Math.max(s.mrp || 0, s.price), 0);
+  // Only the customer's own, unused draft can be attached.
+  const draft = input.draftId ? await Draft.findOne({ _id: input.draftId, userId: customerId, enquiryId: null, deletedAt: null }).lean() : null;
 
   let enquiry: Lean;
   try {
@@ -60,7 +63,9 @@ export async function createEnquiry(actor: Actor, input: EnquiryCreateInput): Pr
       preferredVisit: input.preferredVisit,
       instructions: input.instructions,
       status: 'pending_assignment',
-      pricing: { items, total },
+      visitType: input.visitType,
+      draftId: draft?._id,
+      pricing: { items, total, ...(mrp > total ? { mrp } : {}) },
       ...(input.preferredAgentId ? { assignment: { preferredAgentId: new Types.ObjectId(input.preferredAgentId) } } : {}),
     });
     enquiry = doc.toObject() as Lean;
@@ -71,6 +76,12 @@ export async function createEnquiry(actor: Actor, input: EnquiryCreateInput): Pr
       if (again) return { enquiry: again, created: false };
     }
     throw e;
+  }
+
+  if (draft) {
+    await Draft.updateOne({ _id: draft._id, enquiryId: null }, { $set: { enquiryId: enquiry._id } });
+    // From here the paper follows the booking's own document rules.
+    if (draft.documentId) await DocumentFile.updateOne({ _id: draft.documentId, enquiryId: null }, { $set: { enquiryId: enquiry._id } });
   }
 
   // Keep the customer's profile name / email filled in.
@@ -122,6 +133,8 @@ export async function transition(
     set['tracking.stoppedAt'] = now;
     set['assignment.roundExpiresAt'] = null;
   }
+  // A finished visit always enters the registration queue, whoever closes it.
+  if (to === 'completed' && !enq.backOffice?.submittedAt) Object.assign(set, { 'backOffice.submittedAt': now, 'backOffice.stage': 'verify', 'backOffice.updatedAt': now });
   const updated = await Enquiry.findOneAndUpdate({ _id: enq._id, status: from }, { $set: set, $inc: { 'assignment.rev': 1 } }, { new: true }).lean<Lean>();
   if (!updated) throw conflict('This enquiry was updated by someone else. Please refresh.');
 
@@ -181,12 +194,20 @@ export async function cancelEnquiry(id: string, actor: Actor, reason: string): P
   });
 }
 
+/** An arrival within this distance of the property pin counts as GPS verified. */
+const ARRIVAL_RADIUS_M = 300;
+
 /** Agent field actions: on_the_way → arrived → in_progress, and signed → completed. */
-export async function agentStatusAction(id: string, actor: Actor, to: EnquiryStatus, note?: string): Promise<Lean> {
+export async function agentStatusAction(id: string, actor: Actor, to: EnquiryStatus, note?: string, at?: LatLng): Promise<Lean> {
   const { enq, relation } = await loadForActor(id, actor);
   if (relation !== 'assigned_agent') throw forbidden('Only the assigned agent can update this enquiry.');
   if (AGENT_STATUS_ACTIONS[enq.status as EnquiryStatus] !== to) throw conflict(`You cannot mark this enquiry as ${STATUS_LABELS[to]} now.`);
   const extra: Record<string, unknown> = {};
+  if (to === 'arrived' && at) {
+    // Only the distance is kept, not the executive's position.
+    const distanceM = Math.round(haversineKm(at, fromPoint(enq.property.location)!) * 1000);
+    extra['field.arrivalGps'] = { distanceM, verified: distanceM <= ARRIVAL_RADIUS_M };
+  }
   if (to === 'completed') {
     const signed = await DocumentFile.exists({ enquiryId: enq._id, kind: 'signed_agreement', deletedAt: null });
     if (!signed) throw new ApiError(409, 'signed_required', 'Upload the signed agreement before marking the enquiry completed.');
@@ -199,7 +220,8 @@ export async function commissionFor(enq: Lean): Promise<Record<string, unknown>>
   const settings = await getSettings();
   const profile = enq.assignedAgentId ? await AgentProfile.findById(enq.assignedAgentId, { commissionRatePercent: 1 }).lean() : null;
   const rate = profile?.commissionRatePercent ?? settings.commission.defaultRatePercent;
-  const base = enq.payment?.status === 'paid' && enq.payment.amount != null ? enq.payment.amount : enq.pricing?.total || 0;
+  const gross = enq.payment?.status === 'paid' && enq.payment.amount != null ? enq.payment.amount : enq.pricing?.total || 0;
+  const base = Math.max(0, gross - (enq.pricing?.gst || 0)); // no commission on tax
   return { commission: { ratePercent: rate, amount: Math.round((base * rate) / 100) } };
 }
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import { z } from 'zod';
-import { Agreement, AgreementTemplate, DocumentFile } from '@/models/misc';
+import { Agreement, AgreementTemplate, DocumentFile, Draft } from '@/models/misc';
 import { Enquiry, type EnquiryDoc } from '@/models/Enquiry';
 import type { Actor } from '../auth/guard';
 import { hasPermission } from '../auth/permissions';
@@ -47,6 +47,7 @@ export const AgreementDetailsSchema = z.object({
   noticePeriodDays: z.coerce.number().int().min(0).max(365).optional(),
   lockInMonths: z.coerce.number().int().min(0).max(60).optional(),
   escalationPercent: z.coerce.number().min(0).max(100).optional(),
+  maintenanceAmount: z.coerce.number().min(0).max(1_000_000).optional(),
   maintenanceBy: z.enum(['owner', 'tenant', 'shared']).optional(),
   permittedUse: z.string().trim().max(200).optional(),
   additionalTerms: z.string().trim().max(5000).optional(),
@@ -73,6 +74,12 @@ export async function ensureAgreement(enq: EnquiryDoc) {
     startDate: enq.terms.startDate,
     permittedUse: 'Residential use only',
   };
+  // Details captured from a document or by voice fill what the booking left empty.
+  if (enq.draftId) {
+    const draft = await Draft.findById(enq.draftId, { fields: 1 }).lean();
+    const allowed = AgreementDetailsSchema.safeParse(draft?.fields || {});
+    if (allowed.success) for (const [k, v] of Object.entries(allowed.data)) if (v !== undefined && v !== '' && !(details as Record<string, unknown>)[k]) (details as Record<string, unknown>)[k] = v;
+  }
   try {
     return await Agreement.create({ enquiryId: enq._id, stage: 'draft', details, history: [{ stage: 'draft', action: 'created', byRole: 'system', at: new Date() }] });
   } catch (e) {
@@ -170,7 +177,7 @@ export async function generateAgreementPdf(enquiryId: string, actor: Actor, temp
  */
 export async function recordStatutoryStep(enquiryId: string, actor: Actor, step: 'e_stamped' | 'registered', reference: string) {
   const { enq, relation } = await loadForActor(enquiryId, actor);
-  if (!canEdit(relation, actor)) throw forbidden();
+  if (!canEdit(relation, actor) && !(relation === 'admin' && hasPermission(actor.adminRole, 'backoffice.manage'))) throw forbidden();
   const ag = await Agreement.findOne({ enquiryId: enq._id });
   if (!ag) throw notFound('Agreement not found.');
   if (!['signed', 'e_stamped'].includes(ag.stage) && !(step === 'e_stamped' && ag.stage === 'prepared'))

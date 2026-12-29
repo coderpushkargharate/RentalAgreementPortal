@@ -10,6 +10,7 @@ type Settings = {
   assignment: { autoAssign: boolean; radiusKm: number; maxAgentsPerRound: number; acceptTimeoutMinutes: number; maxRounds: number; requireAreaMatch: boolean; useDrivingDistance: boolean; respectWorkingHours: boolean };
   privacy: { agentMobileVisibility: 'after_accept' | 'on_the_way' | 'hidden'; showAgentEmail: boolean; trackingMinIntervalSeconds: number };
   commission: { defaultRatePercent: number };
+  charges: { portalCharge: number; handlingCharge: number; gstPercent: number };
   notifications: { whatsapp: boolean; sms: boolean; email: boolean };
   otp: { requireForCustomers: boolean };
   uploads: { maxSizeMb: number };
@@ -27,6 +28,8 @@ const INTEGRATION_LABELS: Record<string, string> = {
   otp: 'OTP delivery',
   storage: 'File storage',
   cron: 'Cron secret',
+  razorpay: 'Razorpay online payments',
+  draftAi: 'Draft from image (Claude API)',
 };
 
 export default function SettingsPage() {
@@ -86,6 +89,9 @@ export default function SettingsPage() {
           <Card title="Money, OTP & uploads">
             <div className="grid gap-4 sm:grid-cols-2">
               <Input label="Default commission (%)" type="number" min={0} max={100} value={s.commission.defaultRatePercent} onChange={(e) => up('commission', { defaultRatePercent: num(e.target.value) })} />
+              <Input label="Biometric & portal charge (₹)" type="number" min={0} value={s.charges.portalCharge} onChange={(e) => up('charges', { portalCharge: num(e.target.value) })} />
+              <Input label="Document handling charge (₹)" type="number" min={0} value={s.charges.handlingCharge} onChange={(e) => up('charges', { handlingCharge: num(e.target.value) })} />
+              <Input label="GST on service charges (%)" type="number" min={0} max={28} hint="Set 0 if you are not registered for GST" value={s.charges.gstPercent} onChange={(e) => up('charges', { gstPercent: num(e.target.value) })} />
               <Input label="Max upload size (MB)" type="number" min={1} max={25} value={s.uploads.maxSizeMb} onChange={(e) => up('uploads', { maxSizeMb: num(e.target.value) })} />
               <div className="sm:col-span-2"><Checkbox checked={s.otp.requireForCustomers} onChange={(v) => up('otp', { requireForCustomers: v })} label="Require mobile OTP for customer sign-up" description="Enforced only when an OTP provider is configured; otherwise sign-up works without OTP." /></div>
             </div>

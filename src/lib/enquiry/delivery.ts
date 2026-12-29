@@ -25,16 +25,18 @@ const STEPS = {
 export async function deliveryAction(id: string, actor: Actor, action: DeliveryAction): Promise<EnquiryDoc> {
   const { enq, relation } = await loadForActor(id, actor);
   if (action === 'send') {
-    if (relation !== 'admin' || !hasPermission(actor.adminRole, 'enquiries.manage')) throw forbidden('Only the back office can send documents to the agent.');
+    const office = hasPermission(actor.adminRole, 'enquiries.manage') || hasPermission(actor.adminRole, 'backoffice.manage');
+    if (relation !== 'admin' || !office) throw forbidden('Only the back office can send documents to the agent.');
     if (!enq.assignedAgentId) throw conflict('Assign an agent first.');
     if (!BACK_OFFICE_STATUSES.includes(enq.status as EnquiryStatus)) throw conflict('The agreement must be signed first.');
     if (!(await backOfficeDocsReady(enq._id))) throw conflict('Upload both the Government challan and the registered agreement first.');
   } else if (relation !== 'assigned_agent') throw forbidden('Only the assigned agent can update the delivery.');
 
+  const now = new Date();
   const step = STEPS[action];
   const filter: Record<string, unknown> = { _id: enq._id, status: { $in: BACK_OFFICE_STATUSES }, [`delivery.${step.field}`]: null };
   if (step.after) filter[`delivery.${step.after}`] = { $ne: null };
-  const updated = await Enquiry.findOneAndUpdate(filter, { $set: { [`delivery.${step.field}`]: new Date() } }, { new: true }).lean<EnquiryDoc>();
+  const updated = await Enquiry.findOneAndUpdate(filter, { $set: { [`delivery.${step.field}`]: now, ...(action === 'send' ? { 'backOffice.stage': 'completed', 'backOffice.completedAt': now, 'backOffice.updatedAt': now } : {}) } }, { new: true }).lean<EnquiryDoc>();
   if (!updated) throw conflict('This delivery step is already done or not available yet. Please refresh.');
 
   await logActivity({ enquiryId: enq._id, actorId: actor.id, actorRole: actor.role, action: step.log });

@@ -22,7 +22,7 @@ export async function makeCustomer(): Promise<Actor> {
   return { id: String(u._id), role: 'customer', name: u.name, mobile: u.mobile };
 }
 
-export async function makeAdmin(adminRole: 'super_admin' | 'manager' | 'support' = 'super_admin'): Promise<Actor> {
+export async function makeAdmin(adminRole: 'super_admin' | 'manager' | 'back_office' | 'support' = 'super_admin'): Promise<Actor> {
   const u = await User.create({ role: 'admin', adminRole, name: `Admin ${seq}`, mobile: mobileN(), email: `admin${++seq}@example.test`, passwordHash: 'x' });
   return { id: String(u._id), role: 'admin', adminRole, name: u.name, mobile: u.mobile, email: u.email || undefined };
 }

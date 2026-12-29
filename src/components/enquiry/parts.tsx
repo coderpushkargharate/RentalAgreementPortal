@@ -72,6 +72,15 @@ const ACTION_LABELS: Record<string, string> = {
   delivery_acknowledged: 'Agent received the registered documents',
   delivery_out: 'Registered documents out for delivery',
   delivery_done: 'Registered documents delivered to customer',
+  amount_shared: 'Final amount shared',
+  client_called: 'Client called',
+  portal_done: 'Government portal entry done',
+  biometric_done: 'Biometric completed',
+  back_office_verified: 'Details verified by back office',
+  challan_prepared: 'Challan and DSC prepared',
+  government_submitted: 'Submitted to government',
+  government_query: 'Government query received',
+  government_query_resolved: 'Government query answered',
 };
 
 export function Timeline({ items }: { items: ActivityItem[] }) {
@@ -241,6 +250,7 @@ export function TrackingPanel({
   showRoute,
   pollKey,
   hideSummary,
+  mapClassName = 'h-72 sm:h-80',
 }: {
   enquiryId: string;
   property: LatLng | null;
@@ -253,6 +263,7 @@ export function TrackingPanel({
   pollKey?: unknown;
   /** The page already shows distance and freshness above the map. */
   hideSummary?: boolean;
+  mapClassName?: string;
 }) {
   const [route, setRoute] = useState<RouteInfo>(null);
   useEffect(() => {
@@ -299,7 +310,7 @@ export function TrackingPanel({
           </a>
         )}
       </div>}
-      <MapView className="h-72 sm:h-80" markers={markers} polyline={line} />
+      <MapView className={mapClassName} markers={markers} polyline={line} />
       <MapLegend items={[{ kind: 'property', label: 'Property' }, { kind: 'agent-live', label: 'Agent (live)' }, ...(showRoute && !live ? [{ kind: 'agent' as const, label: 'Agent base' }] : [])]} />
     </div>
   );

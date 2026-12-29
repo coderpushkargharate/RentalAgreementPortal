@@ -9,7 +9,7 @@ import { run, flag } from './_shared';
 import { User } from '../src/models/User';
 import { AgentProfile } from '../src/models/AgentProfile';
 import { Enquiry } from '../src/models/Enquiry';
-import { Activity, Agreement, DocumentFile, Notification } from '../src/models/misc';
+import { Activity, Agreement, Attendance, DocumentFile, Draft, Notification } from '../src/models/misc';
 import { hashPassword } from '../src/lib/auth/guard';
 import { password as passwordSchema } from '../src/lib/validation';
 import { toPoint } from '../src/lib/geo';
@@ -27,7 +27,10 @@ async function clear() {
   const users = await User.find({ isDemo: true }, { _id: 1 }).lean();
   const enqs = await Enquiry.find({ isDemo: true }, { _id: 1 }).lean();
   const enqIds = enqs.map((e) => e._id);
+  const profiles = await AgentProfile.find({ isDemo: true }, { _id: 1 }).lean();
   await Promise.all([
+    Draft.deleteMany({ userId: { $in: users.map((u) => u._id) } }),
+    Attendance.deleteMany({ agentId: { $in: profiles.map((p) => p._id) } }),
     Activity.deleteMany({ enquiryId: { $in: enqIds } }),
     Agreement.deleteMany({ enquiryId: { $in: enqIds } }),
     DocumentFile.deleteMany({ $or: [{ enquiryId: { $in: enqIds } }, { ownerUserId: { $in: users.map((u) => u._id) } }] }),

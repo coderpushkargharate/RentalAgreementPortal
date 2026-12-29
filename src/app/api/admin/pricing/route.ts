@@ -11,6 +11,7 @@ const PricingInput = z.object({
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).optional().default(''),
   price: z.coerce.number().min(0).max(1_000_000),
+  mrp: z.coerce.number().min(0).max(1_000_000).optional(),
   priceNote: z.string().trim().max(200).optional().default(''),
   active: z.boolean().default(true),
   sortOrder: z.coerce.number().int().min(0).max(1000).default(0),

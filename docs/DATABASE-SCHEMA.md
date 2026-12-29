@@ -37,6 +37,8 @@ Indexes:
 | priority | 0–10 ranking boost |
 | commissionRatePercent | unset = use the global default |
 | lastLiveLocation, lastLiveAt | only while consented tracking is active |
+| employeeId | `LW-EX-1001` …, given on first use |
+| hr, kyc, bank, assets[] | personnel record; ID and account numbers are kept as the last 4 characters only |
 | isDemo, deletedAt | soft delete |
 
 ## enquiries (`Enquiry`)
@@ -52,6 +54,10 @@ Indexes:
 | Assignment | `rev` (optimistic lock), `round`, `roundExpiresAt`, `offers[]` {agentId, round, distanceKm, drivingDistanceKm, etaMinutes, notifiedAt, expiresAt, response, respondedAt, reason}, `excludedAgentIds[]`, `mode`, `note` |
 | Tracking | `eta` {minutes, distanceKm, source}, `tracking` {active, startedAt, stoppedAt, location, accuracyM, updatedAt} — latest point only |
 | Money | `pricing` {items[], total} — a snapshot of prices at booking; `payment` {status unpaid/paid/waived, amount, method, reference}; `commission` {ratePercent, amount} |
+| Visit type | `visitType` my_agreement / instant / second_visit / nri; `draftId` |
+| Final bill | `pricing.sharedAt`, `gst`, `gstPercent`, `mrp`; `gateway` {orderId, amount, paymentId} for online payment |
+| Field steps | `field` {clientCalledAt, arrivalGps {distanceM, verified}, portalAt, portalReference, biometricAt} |
+| Registration | `backOffice` {stage, submittedAt, checks, GRN / challan / DSC, governmentReference, queries[], followUps[], nextFollowUpAt} |
 | Outcome | `feedback` {rating, comment, byRole, at}, `cancellation` {by, reason, at}, `timeline` {acceptedAt … cancelledAt} |
 
 Indexes:
@@ -120,6 +126,9 @@ Editing an approved template's body resets it to *pending legal review*. The PDF
 | `auditlogs` | Admin and security actions (login, verify agent, settings change, assign, delete …) with actor, entity, metadata and IP. |
 | `notifications` | One row per channel per message: `channel` in_app/email/sms/whatsapp; `status` queued / sent / delivered / failed / skipped; `providerMessageId`, `error`, `attempts`, `readAt`. |
 | `payouts` | Agent commission payout requests: agentId, amount, upiId, status requested / paid / rejected, reference, note. One open request per agent. |
+| `drafts` | Saved drafts: userId, source image / voice / manual, fields, transcript, documentId, enquiryId once booked. |
+| `attendances` | One row per agent and day (India time): status present / leave, firstInAt, lastOutAt, openSince, minutes. Filled by the Online switch. |
+| `expenses` | day, category, amount, note, agentId, createdBy, deletedAt. |
 | `servicepricings` | code, name, description, price, priceNote, active, sortOrder. |
 | `otpcodes` | Hashed OTP codes, attempts, expiry (TTL index). |
 | `ratelimits` | Fixed-window counters (TTL index). Shared across server instances. |

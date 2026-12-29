@@ -25,6 +25,7 @@ export interface AgreementDetails {
   noticePeriodDays?: number;
   lockInMonths?: number;
   escalationPercent?: number;
+  maintenanceAmount?: number;
   maintenanceBy?: 'owner' | 'tenant' | 'shared';
   permittedUse?: string;
   additionalTerms?: string;
@@ -135,7 +136,8 @@ export function placeholderValues(d: AgreementDetails, extra: { enquiryId: strin
     notice_period_days: blank(d.noticePeriodDays),
     lock_in_months: blank(d.lockInMonths),
     escalation_percent: blank(d.escalationPercent),
-    maintenance_by: d.maintenanceBy ? maintenance[d.maintenanceBy] : '',
+    maintenance_by: d.maintenanceBy ? `${maintenance[d.maintenanceBy]}${d.maintenanceAmount ? ` (${formatINR(d.maintenanceAmount)} per month)` : ''}` : '',
+    maintenance_amount: formatINR(d.maintenanceAmount),
     permitted_use: blank(d.permittedUse),
     additional_terms: blank(d.additionalTerms),
     witness_1: blank(d.witness1),
